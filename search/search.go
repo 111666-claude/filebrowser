@@ -26,9 +26,19 @@ func Search(ctx context.Context,
 	scope = filepath.ToSlash(filepath.Clean(scope))
 	scope = path.Join("/", scope)
 
-	return afero.Walk(fs, scope, func(fPath string, f os.FileInfo, _ error) error {
+	return afero.Walk(fs, scope, func(fPath string, f os.FileInfo, walkErr error) error {
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
+		}
+		// afero.Walk passes filesystem errors to the walk function instead of
+		// returning them directly: a missing root is reported with a nil
+		// FileInfo, and an unreadable directory is reported with its own info
+		// plus the read error. Ignoring walkErr would make the search skip the
+		// failure and return nil, so the HTTP layer would answer a seemingly
+		// complete (often empty) result. Propagate it so the caller can
+		// distinguish a real zero-match search from a failed traversal.
+		if walkErr != nil {
+			return walkErr
 		}
 		fPath = filepath.ToSlash(filepath.Clean(fPath))
 		fPath = path.Join("/", fPath)
