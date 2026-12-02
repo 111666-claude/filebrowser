@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	fberrors "github.com/filebrowser/filebrowser/v2/errors"
@@ -215,6 +216,17 @@ var resourcePutHandler = withUser(func(w http.ResponseWriter, r *http.Request, d
 	return errToStatus(err), err
 })
 
+// renameMu serializes the auto-suffix allocation and the final move of a
+// rename request. The suffix is derived from filesystem state, so two
+// concurrent rename=true requests targeting the same destination would
+// otherwise derive the same free path and one move would clobber the other.
+// Holding one lock from the existence probe through the move makes the
+// allocate-and-move sequence atomic within the server process. The move
+// itself additionally refuses to replace a destination that appeared
+// out-of-band (fileutils.MoveFileNoOverwrite), so the no-overwrite guarantee
+// does not rely solely on this lock.
+var renameMu sync.Mutex
+
 func resourcePatchHandler(fileCache FileCache) handleFunc {
 	return withUser(func(_ http.ResponseWriter, r *http.Request, d *data) (int, error) {
 		src := r.URL.Path
@@ -242,16 +254,14 @@ func resourcePatchHandler(fileCache FileCache) handleFunc {
 		dstInfo, _ := d.user.Fs.Stat(dst)
 		same := os.SameFile(srcInfo, dstInfo)
 
+		override := r.URL.Query().Get("override") == "true"
+		rename := r.URL.Query().Get("rename") == "true"
+
 		if action != "rename" || !same {
-			override := r.URL.Query().Get("override") == "true"
-			rename := r.URL.Query().Get("rename") == "true"
 			if !override && !rename {
 				if _, err = d.user.Fs.Stat(dst); err == nil {
 					return http.StatusConflict, nil
 				}
-			}
-			if rename {
-				dst = addVersionSuffix(dst, d.user.Fs)
 			}
 
 			if override && !d.user.Perm.Modify {
@@ -259,9 +269,55 @@ func resourcePatchHandler(fileCache FileCache) handleFunc {
 			}
 		}
 
-		err = d.RunHook(func() error {
-			return patchAction(r.Context(), action, src, dst, d, fileCache)
-		}, action, src, dst, d.user)
+		// rename=true keeps the requested destination when it is a no-op rename
+		// of a path onto itself; otherwise it must never overwrite anything.
+		noOverwrite := rename && !(action == "rename" && same)
+
+		// finalDst is the path actually used by the move. It is only known after
+		// the locked allocate-and-move sequence; the before hook sees the
+		// requested destination while the after hook sees the real one.
+		var finalDst string
+		dstForHook := func() string {
+			if finalDst != "" {
+				return finalDst
+			}
+			return dst
+		}
+
+		err = d.RunHookAt(func() error {
+			if noOverwrite {
+				// Allocate the versioned destination and move under a single
+				// lock so a concurrent request cannot claim the same suffix.
+				// If the name was taken out-of-band between allocation and the
+				// move, the move returns os.ErrExist and we pick the next
+				// suffix and retry; the source is never removed on a failed
+				// attempt, so no source file is lost.
+				renameMu.Lock()
+				defer renameMu.Unlock()
+
+				candidate := addVersionSuffix(dst, d.user.Fs)
+				for {
+					// The suffixed path is derived at runtime, so the rule
+					// check done for the requested destination does not cover
+					// it. Every candidate — including retried ones — must be
+					// authorized against the final path actually used.
+					if !d.Check(candidate) {
+						return fberrors.ErrPermissionDenied
+					}
+					moveErr := patchAction(r.Context(), action, src, candidate, d, fileCache, true)
+					if !errors.Is(moveErr, os.ErrExist) {
+						if moveErr == nil {
+							finalDst = candidate
+						}
+						return moveErr
+					}
+					candidate = addVersionSuffix(candidate, d.user.Fs)
+				}
+			}
+
+			finalDst = dst
+			return patchAction(r.Context(), action, src, dst, d, fileCache, false)
+		}, action, src, dstForHook, d.user)
 
 		return errToStatus(err), err
 	})
@@ -343,7 +399,7 @@ func delThumbs(ctx context.Context, fileCache FileCache, file *files.FileInfo) e
 	return nil
 }
 
-func patchAction(ctx context.Context, action, src, dst string, d *data, fileCache FileCache) error {
+func patchAction(ctx context.Context, action, src, dst string, d *data, fileCache FileCache, noOverwrite bool) error {
 	switch action {
 	case "copy":
 		if !d.user.Perm.Create {
@@ -376,6 +432,9 @@ func patchAction(ctx context.Context, action, src, dst string, d *data, fileCach
 			return err
 		}
 
+		if noOverwrite {
+			return fileutils.MoveFileNoOverwrite(d.user.Fs, src, dst, d.settings.FileMode, d.settings.DirMode)
+		}
 		return fileutils.MoveFile(d.user.Fs, src, dst, d.settings.FileMode, d.settings.DirMode)
 	default:
 		return fmt.Errorf("unsupported action %s: %w", action, fberrors.ErrInvalidRequestParams)

@@ -19,13 +19,20 @@ type Runner struct {
 
 // RunHook runs the hooks for the before and after event.
 func (r *Runner) RunHook(fn func() error, evt, path, dst string, user *users.User) error {
+	return r.RunHookAt(fn, evt, path, func() string { return dst }, user)
+}
+
+// RunHookAt is RunHook for callers whose destination is only known at move
+// time (e.g. an auto-allocated "file(1).txt" suffix). dstFn is evaluated
+// separately for the before hook, the wrapped function and the after hook, so
+// every command sees the path that is actually used.
+func (r *Runner) RunHookAt(fn func() error, evt, path string, dstFn func() string, user *users.User) error {
 	path = user.FullPath(path)
-	dst = user.FullPath(dst)
 
 	if r.Enabled {
 		if val, ok := r.Commands["before_"+evt]; ok {
 			for _, command := range val {
-				err := r.exec(command, "before_"+evt, path, dst, user)
+				err := r.exec(command, "before_"+evt, path, user.FullPath(dstFn()), user)
 				if err != nil {
 					return err
 				}
@@ -41,7 +48,7 @@ func (r *Runner) RunHook(fn func() error, evt, path, dst string, user *users.Use
 	if r.Enabled {
 		if val, ok := r.Commands["after_"+evt]; ok {
 			for _, command := range val {
-				err := r.exec(command, "after_"+evt, path, dst, user)
+				err := r.exec(command, "after_"+evt, path, user.FullPath(dstFn()), user)
 				if err != nil {
 					return err
 				}
