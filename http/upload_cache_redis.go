@@ -13,6 +13,10 @@ import (
 // redisUploadCache is an upload cache for multi replica deployments
 type redisUploadCache struct {
 	client *redis.Client
+	// local serializes the check->write->complete transition for uploads
+	// served by this replica. The durable offset is re-read from the file
+	// under this lock; Redis only shares the declared Upload-Length.
+	local *uploadLockRegistry
 }
 
 func newRedisUploadCache(redisURL string) (*redisUploadCache, error) {
@@ -32,7 +36,7 @@ func newRedisUploadCache(redisURL string) (*redisUploadCache, error) {
 		return nil, fmt.Errorf("failed to connect to redis: %w", err)
 	}
 
-	return &redisUploadCache{client: client}, nil
+	return &redisUploadCache{client: client, local: newUploadLockRegistry()}, nil
 }
 
 func (c *redisUploadCache) filePathKey(filePath string) string {
@@ -79,6 +83,14 @@ func (c *redisUploadCache) Touch(filePath string) {
 	if err != nil {
 		log.Printf("failed to touch upload in redis cache: %v", err)
 	}
+}
+
+// LockUpload serializes the upload transition on this replica. The offset is
+// taken from the file on disk while holding the lock, so concurrent PATCHes
+// against the same upload (including duplicate final chunks) are ordered and
+// only one can complete it.
+func (c *redisUploadCache) LockUpload(filePath string) func() {
+	return c.local.Lock(filePath)
 }
 
 func (c *redisUploadCache) Close() {

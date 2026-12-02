@@ -201,6 +201,9 @@ func tusPatchUpload(w http.ResponseWriter, r *http.Request, d *data, cache Uploa
 	if err != nil {
 		return http.StatusBadRequest, fmt.Errorf("invalid upload offset")
 	}
+	if uploadOffset < 0 {
+		return http.StatusBadRequest, fmt.Errorf("invalid upload offset %d", uploadOffset)
+	}
 
 	file, err := files.NewFileInfo(&files.FileOptions{
 		Fs:         d.user.Fs,
@@ -218,7 +221,8 @@ func tusPatchUpload(w http.ResponseWriter, r *http.Request, d *data, cache Uploa
 		return errToStatus(err), err
 	}
 
-	uploadLength, err := cache.GetLength(file.RealPath())
+	key := file.RealPath()
+	uploadLength, err := cache.GetLength(key)
 	if err != nil {
 		return http.StatusNotFound, err
 	}
@@ -228,21 +232,58 @@ func tusPatchUpload(w http.ResponseWriter, r *http.Request, d *data, cache Uploa
 	}
 
 	// Prevent the upload from being evicted during the transfer
-	stop := keepUploadActive(cache, file.RealPath())
+	stop := keepUploadActive(cache, key)
 	defer stop()
 
-	switch {
-	case file.IsDir:
-		return http.StatusBadRequest, fmt.Errorf("cannot upload to a directory %s", file.RealPath())
-	case file.Size != uploadOffset:
+	if file.IsDir {
+		return http.StatusBadRequest, fmt.Errorf("cannot upload to a directory %s", key)
+	}
+
+	// Fast rejection for an obviously stale offset based on the stat taken
+	// above. The authoritative offset check is repeated under the per-upload
+	// lock below, because a concurrent PATCH may have committed in between.
+	if file.Size != uploadOffset {
+		w.Header().Set("Upload-Offset", strconv.FormatInt(file.Size, 10))
 		return http.StatusConflict, fmt.Errorf(
-			"%s file size doesn't match the provided offset: %d",
-			file.RealPath(),
+			"%s file size doesn't match the provided offset: %d (current offset %d)",
+			key,
 			uploadOffset,
+			file.Size,
 		)
 	}
 
-	openFile, err := d.user.Fs.OpenFile(r.URL.Path, os.O_WRONLY|os.O_APPEND, d.settings.FileMode)
+	// Serialize the offset check, the write and the completion decision for
+	// this upload as one state transition. The lock is keyed by the upload
+	// path, so requests for different uploads never block each other. Without
+	// it two clients sending the same final chunk at the same offset could
+	// both pass the size check and append, overshooting Upload-Length and
+	// running the completion hook more than once.
+	releaseUpload := cache.LockUpload(key)
+	defer releaseUpload()
+
+	// Re-read the durable offset while holding the lock. The file on disk is
+	// the source of truth (it is also what HEAD reports), so after a failed
+	// or interrupted chunk the client can query the real offset and resume
+	// from it; the lock only orders transitions, it never tracks offset
+	// state itself.
+	currentInfo, err := d.user.Fs.Stat(r.URL.Path)
+	if err != nil {
+		return errToStatus(err), fmt.Errorf("could not stat upload file: %w", err)
+	}
+	currentOffset := currentInfo.Size()
+	if currentOffset != uploadOffset {
+		// Recoverable conflict: tell the client the real current offset so it
+		// can HEAD or resume from it instead of retrying the stale chunk.
+		w.Header().Set("Upload-Offset", strconv.FormatInt(currentOffset, 10))
+		return http.StatusConflict, fmt.Errorf(
+			"%s offset conflict: provided %d but file size is %d",
+			key,
+			uploadOffset,
+			currentOffset,
+		)
+	}
+
+	openFile, err := d.user.Fs.OpenFile(r.URL.Path, os.O_WRONLY, d.settings.FileMode)
 	if err != nil {
 		return http.StatusInternalServerError, fmt.Errorf("could not open file: %w", err)
 	}
@@ -273,6 +314,7 @@ func tusPatchUpload(w http.ResponseWriter, r *http.Request, d *data, cache Uploa
 		if truncErr := openFile.Truncate(uploadOffset); truncErr != nil {
 			return http.StatusInternalServerError, fmt.Errorf("could not truncate file: %w", truncErr)
 		}
+		w.Header().Set("Upload-Offset", strconv.FormatInt(uploadOffset, 10))
 		return http.StatusRequestEntityTooLarge, fmt.Errorf("upload exceeds declared length of %d bytes", uploadLength)
 	}
 
@@ -286,7 +328,11 @@ func tusPatchUpload(w http.ResponseWriter, r *http.Request, d *data, cache Uploa
 	w.Header().Set("Upload-Offset", strconv.FormatInt(newOffset, 10))
 
 	if newOffset >= uploadLength {
-		cache.Complete(file.RealPath())
+		// Completion is decided inside the same locked transition: remove the
+		// upload's length state and fire the completion hook exactly once. A
+		// duplicate request then fails the offset re-check above with 409 and
+		// the finished offset instead of appending again or re-running hooks.
+		cache.Complete(key)
 		_ = d.RunHook(func() error { return nil }, "upload", r.URL.Path, "", d.user)
 	}
 

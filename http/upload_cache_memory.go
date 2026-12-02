@@ -29,6 +29,13 @@ type UploadCache interface {
 	// Touch refreshes the TTL for an active upload
 	Touch(filePath string)
 
+	// LockUpload serializes the offset-check, write and completion decision
+	// for one upload path. The returned function releases the lock. Locks
+	// for different paths are independent so unrelated uploads stay parallel.
+	// The offset authority remains the file on disk; callers must re-read the
+	// current offset while holding the lock rather than trusting a stale stat.
+	LockUpload(filePath string) func()
+
 	// Close cleans up any resources
 	Close()
 }
@@ -42,6 +49,7 @@ type memoryUploadEntry struct {
 // memoryUploadCache is an upload cache for single replica deployments
 type memoryUploadCache struct {
 	cache *ttlcache.Cache[string, memoryUploadEntry]
+	locks *uploadLockRegistry
 }
 
 func newMemoryUploadCache() *memoryUploadCache {
@@ -62,7 +70,7 @@ func newMemoryUploadCache() *memoryUploadCache {
 	})
 	go cache.Start()
 
-	return &memoryUploadCache{cache: cache}
+	return &memoryUploadCache{cache: cache, locks: newUploadLockRegistry()}
 }
 
 func (c *memoryUploadCache) Register(filePath string, fileSize int64, remove func() error) {
@@ -83,6 +91,10 @@ func (c *memoryUploadCache) GetLength(filePath string) (int64, error) {
 
 func (c *memoryUploadCache) Touch(filePath string) {
 	c.cache.Touch(filePath)
+}
+
+func (c *memoryUploadCache) LockUpload(filePath string) func() {
+	return c.locks.Lock(filePath)
 }
 
 func (c *memoryUploadCache) Close() {
