@@ -1,6 +1,9 @@
 package fbhttp
 
 import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -256,4 +259,233 @@ func TestResourcePostRunsUploadHooksForDirectories(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(userScope, "created")); err != nil {
 		t.Fatalf("expected directory to be created before its after hook, got %v", err)
 	}
+}
+
+// disconnectReader yields its payload and then fails, simulating a client
+// that goes away in the middle of an upload body.
+type disconnectReader struct {
+	data []byte
+	off  int
+}
+
+func (r *disconnectReader) Read(p []byte) (int, error) {
+	if r.off >= len(r.data) {
+		return 0, errors.New("simulated client disconnect")
+	}
+	n := copy(p, r.data[r.off:])
+	r.off += n
+	return n, nil
+}
+
+func fileHash(t *testing.T, path string) [sha256.Size]byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("failed to read %s: %v", path, err)
+	}
+	return sha256.Sum256(data)
+}
+
+// assertNoTempArtifacts fails if an interrupted upload left temporary files
+// behind in dir, where other users of the scope could see them.
+func assertNoTempArtifacts(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("failed to list %s: %v", dir, err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".fb-upload-") {
+			t.Fatalf("temporary upload artifact left behind: %s", e.Name())
+		}
+	}
+}
+
+// A failed POST override must neither truncate nor delete the existing file:
+// the old content stays on disk and keeps being served.
+func TestResourcePostOverrideFailureKeepsExistingFile(t *testing.T) {
+	root := t.TempDir()
+	userScope := filepath.Join(root, "user")
+	if err := os.MkdirAll(userScope, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(userScope, "file.txt")
+	if err := os.WriteFile(target, []byte("original-content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantHash := fileHash(t, target)
+
+	key := []byte("test-signing-key")
+	perm := users.Permissions{Create: true, Modify: true, Download: true}
+	st := scopedUserStorage(t, userScope, perm, key)
+	signed := signToken(t, perm, key)
+
+	body := &disconnectReader{data: []byte("partial new content that never commits")}
+	req, _ := http.NewRequest(http.MethodPost, "/file.txt?override=true", body)
+	req.Header.Set("X-Auth", signed)
+	rec := httptest.NewRecorder()
+	handle(resourcePostHandler(diskcache.NewNoOp()), "", st, &settings.Server{}).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 for interrupted upload, got %d body=%q", rec.Code, rec.Body.String())
+	}
+	if got := fileHash(t, target); got != wantHash {
+		t.Fatalf("existing file was modified by failed override (hash %x, want %x)", got, wantHash)
+	}
+	assertNoTempArtifacts(t, userScope)
+
+	// The file must still be downloadable with its original content.
+	req, _ = http.NewRequest(http.MethodGet, "/file.txt", http.NoBody)
+	req.Header.Set("X-Auth", signed)
+	rec = httptest.NewRecorder()
+	handle(rawHandler, "", st, &settings.Server{}).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 downloading the preserved file, got %d", rec.Code)
+	}
+	if rec.Body.String() != "original-content" {
+		t.Fatalf("download served %q, want %q", rec.Body.String(), "original-content")
+	}
+}
+
+// A failed PUT (editor save) must leave the existing file untouched.
+func TestResourcePutFailureKeepsExistingFile(t *testing.T) {
+	root := t.TempDir()
+	userScope := filepath.Join(root, "user")
+	if err := os.MkdirAll(userScope, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(userScope, "file.txt")
+	if err := os.WriteFile(target, []byte("original-content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantHash := fileHash(t, target)
+
+	key := []byte("test-signing-key")
+	perm := users.Permissions{Modify: true, Download: true}
+	st := scopedUserStorage(t, userScope, perm, key)
+	signed := signToken(t, perm, key)
+
+	body := &disconnectReader{data: []byte("partial edit that never commits")}
+	req, _ := http.NewRequest(http.MethodPut, "/file.txt", body)
+	req.Header.Set("X-Auth", signed)
+	rec := httptest.NewRecorder()
+	handle(resourcePutHandler, "", st, &settings.Server{}).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 for interrupted save, got %d body=%q", rec.Code, rec.Body.String())
+	}
+	if got := fileHash(t, target); got != wantHash {
+		t.Fatalf("existing file was modified by failed PUT (hash %x, want %x)", got, wantHash)
+	}
+	assertNoTempArtifacts(t, userScope)
+}
+
+// A failed upload of a new file must still clean up after itself.
+func TestResourcePostFailureCleansUpNewFile(t *testing.T) {
+	root := t.TempDir()
+	userScope := filepath.Join(root, "user")
+	if err := os.MkdirAll(userScope, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	key := []byte("test-signing-key")
+	perm := users.Permissions{Create: true}
+	st := scopedUserStorage(t, userScope, perm, key)
+
+	body := &disconnectReader{data: []byte("partial content that never commits")}
+	req, _ := http.NewRequest(http.MethodPost, "/new.txt", body)
+	req.Header.Set("X-Auth", signToken(t, perm, key))
+	rec := httptest.NewRecorder()
+	handle(resourcePostHandler(diskcache.NewNoOp()), "", st, &settings.Server{}).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 for interrupted upload, got %d body=%q", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(userScope, "new.txt")); !os.IsNotExist(err) {
+		t.Fatalf("new file left behind after failed upload: %v", err)
+	}
+	assertNoTempArtifacts(t, userScope)
+}
+
+// A successful override commits the new content in full, reports an ETag that
+// matches the committed file, and keeps the existing file's permission bits.
+func TestResourcePostOverrideSuccessCommitsAndSetsETag(t *testing.T) {
+	root := t.TempDir()
+	userScope := filepath.Join(root, "user")
+	if err := os.MkdirAll(userScope, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(userScope, "file.txt")
+	if err := os.WriteFile(target, []byte("original-content"), 0o604); err != nil {
+		t.Fatal(err)
+	}
+
+	key := []byte("test-signing-key")
+	perm := users.Permissions{Create: true, Modify: true, Download: true}
+	st := scopedUserStorage(t, userScope, perm, key)
+	signed := signToken(t, perm, key)
+
+	req, _ := http.NewRequest(http.MethodPost, "/file.txt?override=true", strings.NewReader("committed-content"))
+	req.Header.Set("X-Auth", signed)
+	rec := httptest.NewRecorder()
+	handle(resourcePostHandler(diskcache.NewNoOp()), "", st, &settings.Server{}).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for successful override, got %d body=%q", rec.Code, rec.Body.String())
+	}
+
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantETag := fmt.Sprintf(`"%x%x"`, info.ModTime().UnixNano(), info.Size())
+	if got := rec.Header().Get("ETag"); got != wantETag {
+		t.Fatalf("ETag %q does not match committed file (%q)", got, wantETag)
+	}
+	if data, _ := os.ReadFile(target); string(data) != "committed-content" {
+		t.Fatalf("committed content is %q, want %q", string(data), "committed-content")
+	}
+	if got := info.Mode().Perm(); got != 0o604 {
+		t.Fatalf("override changed permission bits to %o, want 604", got)
+	}
+	assertNoTempArtifacts(t, userScope)
+}
+
+// A successful PUT commits the new content and reports a matching ETag.
+func TestResourcePutSuccessCommitsAndSetsETag(t *testing.T) {
+	root := t.TempDir()
+	userScope := filepath.Join(root, "user")
+	if err := os.MkdirAll(userScope, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(userScope, "file.txt")
+	if err := os.WriteFile(target, []byte("original-content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	key := []byte("test-signing-key")
+	perm := users.Permissions{Modify: true, Download: true}
+	st := scopedUserStorage(t, userScope, perm, key)
+
+	req, _ := http.NewRequest(http.MethodPut, "/file.txt", strings.NewReader("saved-content"))
+	req.Header.Set("X-Auth", signToken(t, perm, key))
+	rec := httptest.NewRecorder()
+	handle(resourcePutHandler, "", st, &settings.Server{}).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for successful save, got %d body=%q", rec.Code, rec.Body.String())
+	}
+
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantETag := fmt.Sprintf(`"%x%x"`, info.ModTime().UnixNano(), info.Size())
+	if got := rec.Header().Get("ETag"); got != wantETag {
+		t.Fatalf("ETag %q does not match committed file (%q)", got, wantETag)
+	}
+	if data, _ := os.ReadFile(target); string(data) != "saved-content" {
+		t.Fatalf("committed content is %q, want %q", string(data), "saved-content")
+	}
+	assertNoTempArtifacts(t, userScope)
 }

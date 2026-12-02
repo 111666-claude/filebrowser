@@ -152,7 +152,8 @@ func resourcePostHandler(fileCache FileCache) handleFunc {
 			ReadHeader: d.server.TypeDetectionByHeader,
 			Checker:    d,
 		})
-		if err == nil {
+		existed := err == nil
+		if existed {
 			if r.URL.Query().Get("override") != "true" {
 				return http.StatusConflict, nil
 			}
@@ -179,7 +180,9 @@ func resourcePostHandler(fileCache FileCache) handleFunc {
 			return nil
 		}, "upload", r.URL.Path, "", d.user)
 
-		if err != nil {
+		if err != nil && !existed {
+			// Only clean up files this request created; a failed override
+			// must leave the pre-existing file in place.
 			_ = d.user.Fs.RemoveAll(r.URL.Path)
 		}
 
@@ -350,25 +353,63 @@ func writeFile(afs afero.Fs, dst string, in io.Reader, fileMode, dirMode fs.File
 		return nil, err
 	}
 
-	file, err := afs.OpenFile(dst, os.O_RDWR|os.O_CREATE|os.O_TRUNC, fileMode)
+	// An overwrite keeps the existing file's permission bits, mirroring what
+	// O_TRUNC on the destination did before.
+	var dstMode fs.FileMode
+	dstExists := false
+	if info, statErr := afs.Stat(dst); statErr == nil {
+		dstMode = info.Mode().Perm()
+		dstExists = true
+	}
+
+	// Write to a temporary file in the same directory first; the rename below
+	// is the single commit point, so a failed or interrupted upload never
+	// truncates an existing file at dst.
+	tmp, err := afero.TempFile(afs, dir, ".fb-upload-")
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	tmpName := tmp.Name()
+	// Best-effort cleanup; once the rename succeeds the temp name no longer
+	// exists and this is a no-op.
+	defer func() {
+		_ = tmp.Close()
+		_ = afs.Remove(tmpName)
+	}()
 
-	_, err = io.Copy(file, in)
+	_, err = io.Copy(tmp, in)
 	if err != nil {
 		return nil, err
 	}
 
 	// Sync the file to ensure all data is written to storage.
 	// to prevent file corruption.
-	if err := file.Sync(); err != nil {
+	if err := tmp.Sync(); err != nil {
+		return nil, err
+	}
+
+	// The temp file is created owner-only (0600); apply the final mode before
+	// publishing it.
+	if dstExists {
+		err = afs.Chmod(tmpName, dstMode)
+	} else {
+		err = afs.Chmod(tmpName, fileMode)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tmp.Close(); err != nil {
+		return nil, err
+	}
+
+	// Atomically replace the destination; only now does dst change.
+	if err := afs.Rename(tmpName, dst); err != nil {
 		return nil, err
 	}
 
 	// Gets the info about the file.
-	info, err := file.Stat()
+	info, err := afs.Stat(dst)
 	if err != nil {
 		return nil, err
 	}
