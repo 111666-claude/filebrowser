@@ -29,22 +29,32 @@ type shareResponse struct {
 	UserID      uint   `json:"userID"`
 	Expire      int64  `json:"expire"`
 	HasPassword bool   `json:"hasPassword"`
+	// MaxDownloads is the configured cap; 0 means unlimited.
+	MaxDownloads int64 `json:"maxDownloads"`
+	// Downloads is the number of successful downloads so far.
+	Downloads int64 `json:"downloads"`
+	// RemainingDownloads is what is still claimable, in-flight downloads
+	// included. It is -1 for unlimited shares.
+	RemainingDownloads int64 `json:"remainingDownloads"`
 }
 
-func toShareResponse(l *share.Link) *shareResponse {
+func toShareResponse(l *share.Link, inFlight int64) *shareResponse {
 	return &shareResponse{
-		Hash:        l.Hash,
-		Path:        l.Path,
-		UserID:      l.UserID,
-		Expire:      l.Expire,
-		HasPassword: l.PasswordHash != "",
+		Hash:               l.Hash,
+		Path:               l.Path,
+		UserID:             l.UserID,
+		Expire:             l.Expire,
+		HasPassword:        l.PasswordHash != "",
+		MaxDownloads:       l.MaxDownloads,
+		Downloads:          l.Downloads,
+		RemainingDownloads: l.RemainingDownloads(inFlight),
 	}
 }
 
-func toShareResponses(links []*share.Link) []*shareResponse {
+func toShareResponses(st *share.Storage, links []*share.Link) []*shareResponse {
 	res := make([]*shareResponse, 0, len(links))
 	for _, l := range links {
-		res = append(res, toShareResponse(l))
+		res = append(res, toShareResponse(l, st.InFlight(l.Hash)))
 	}
 	return res
 }
@@ -84,7 +94,7 @@ var shareListHandler = withPermShare(func(w http.ResponseWriter, r *http.Request
 		return s[i].Expire < s[j].Expire
 	})
 
-	return renderJSON(w, r, toShareResponses(s))
+	return renderJSON(w, r, toShareResponses(d.store.Share, s))
 })
 
 var shareGetsHandler = withPermShare(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
@@ -105,7 +115,7 @@ var shareGetsHandler = withPermShare(func(w http.ResponseWriter, r *http.Request
 		return http.StatusInternalServerError, err
 	}
 
-	return renderJSON(w, r, toShareResponses(s))
+	return renderJSON(w, r, toShareResponses(d.store.Share, s))
 })
 
 func getSharesForAdminPath(d *data, path string) ([]*share.Link, error) {
@@ -221,6 +231,10 @@ var sharePostHandler = withPermShare(func(w http.ResponseWriter, r *http.Request
 		token = base64.URLEncoding.EncodeToString(tokenBuffer)
 	}
 
+	if body.MaxDownloads < 0 {
+		return http.StatusBadRequest, fberrors.ErrInvalidRequestParams
+	}
+
 	s = &share.Link{
 		Path:         r.URL.Path,
 		Hash:         str,
@@ -228,13 +242,14 @@ var sharePostHandler = withPermShare(func(w http.ResponseWriter, r *http.Request
 		UserID:       d.user.ID,
 		PasswordHash: string(hash),
 		Token:        token,
+		MaxDownloads: body.MaxDownloads,
 	}
 
 	if err := d.store.Share.Save(s); err != nil {
 		return http.StatusInternalServerError, err
 	}
 
-	return renderJSON(w, r, toShareResponse(s))
+	return renderJSON(w, r, toShareResponse(s, d.store.Share.InFlight(s.Hash)))
 })
 
 func getSharePasswordHash(body share.CreateBody) (data []byte, statuscode int, err error) {

@@ -179,7 +179,8 @@
     "skip": "跳过",
     "forbiddenError": "权限错误",
     "currentPassword": "当前密码",
-    "currentPasswordMessage": "请输入当前密码以验证操作"
+    "currentPasswordMessage": "请输入当前密码以验证操作",
+    "maxDownloads": "最大成功下载次数（0 表示不限）"
   },
   "search": {
     "images": "图像",
@@ -280,7 +281,8 @@
     "userUpdated": "用户信息已更新！",
     "username": "用户名",
     "users": "用户",
-    "currentPassword": "当前密码"
+    "currentPassword": "当前密码",
+    "shareDownloadsRemaining": "剩余 {remaining} / {total} 次下载"
   },
   "sidebar": {
     "diskUsed": "已使用 {used} / 总容量 {total}",

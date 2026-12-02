@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/filebrowser/filebrowser/v2/files"
@@ -37,6 +38,7 @@ var withHashFile = func(fn handleFunc) handleFunc {
 		}
 
 		d.user = user
+		d.shareLink = link
 
 		file, err := files.NewFileInfo(&files.FileOptions{
 			Fs:         d.user.Fs,
@@ -130,12 +132,105 @@ var publicShareHandler = withHashFile(func(w http.ResponseWriter, r *http.Reques
 
 var publicDlHandler = withHashFile(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	file := d.raw.(*files.FileInfo)
-	if !file.IsDir {
-		return rawFileHandler(w, r, file)
+
+	// Claim a download slot before the transfer starts. An exhausted link is
+	// rejected here, so a client cannot even begin a transfer it is not
+	// entitled to. The slot only becomes a counted download once the body has
+	// actually been delivered; a failed transfer releases it.
+	link, err := d.store.Share.ClaimDownload(d.shareLink.Hash)
+	if err != nil {
+		return errToStatus(err), err
 	}
 
-	return rawDirHandler(w, r, d, file)
+	counter := &downloadCounter{ResponseWriter: w}
+	var status int
+	var handlerErr error
+	if file.IsDir {
+		status, handlerErr = rawDirHandler(counter, r, d, file)
+	} else {
+		status, handlerErr = rawFileHandler(counter, r, file)
+	}
+
+	// A download counts as successful only when the handler reported no error,
+	// no write to the client failed, and the response delivered everything it
+	// announced. A client that disconnects mid-body leaves the counter short,
+	// and a server-side read error surfaces as a handler error; both release
+	// the slot instead of consuming it. Conditional (304) responses carry no
+	// body and are not counted either.
+	if handlerErr == nil && status < http.StatusBadRequest && counter.completed() {
+		if err := d.store.Share.CommitDownload(link.Hash); err != nil {
+			return http.StatusInternalServerError, err
+		}
+	} else {
+		d.store.Share.ReleaseDownload(link.Hash)
+	}
+
+	return status, handlerErr
 })
+
+// downloadCounter observes a public download so the share handler can tell a
+// completed transfer from one that failed. Counting every Write (rather than
+// relying on an io.ReaderFrom fast path) is what makes a short body detectable.
+type downloadCounter struct {
+	http.ResponseWriter
+	status      int
+	written     int64
+	writeError  bool
+	wroteHeader bool
+}
+
+func (c *downloadCounter) WriteHeader(status int) {
+	c.status = status
+	c.wroteHeader = true
+	c.ResponseWriter.WriteHeader(status)
+}
+
+func (c *downloadCounter) Write(p []byte) (int, error) {
+	if !c.wroteHeader && c.status == 0 {
+		// Track the implicit 200 net/http writes before the first Write.
+		c.status = http.StatusOK
+	}
+	n, err := c.ResponseWriter.Write(p)
+	c.written += int64(n)
+	if err != nil {
+		c.writeError = true
+	}
+	return n, err
+}
+
+// Unwrap lets http.NewResponseController reach the underlying writer so
+// Flush, deadlines and other optional capabilities keep working through the
+// wrapper.
+func (c *downloadCounter) Unwrap() http.ResponseWriter {
+	return c.ResponseWriter
+}
+
+// completed reports whether the response announced a body and delivered all of
+// it. The expected length is taken from the Content-Length the handler set: for
+// a file this covers plain and range requests alike; for a streamed directory
+// archive there is no Content-Length, so any delivered byte means the archive
+// was written out.
+func (c *downloadCounter) completed() bool {
+	if c.writeError {
+		return false
+	}
+	if c.status != 0 && (c.status < http.StatusOK || c.status >= http.StatusMultipleChoices || c.status == http.StatusNotModified) {
+		return false
+	}
+
+	expected := int64(-1)
+	if cl := c.Header().Get("Content-Length"); cl != "" {
+		parsed, err := strconv.ParseInt(cl, 10, 64)
+		if err == nil {
+			expected = parsed
+		}
+	}
+
+	if expected < 0 {
+		return c.written > 0
+	}
+	return c.written >= expected
+}
 
 func authenticateShareRequest(r *http.Request, l *share.Link) (int, error) {
 	if l.PasswordHash == "" {

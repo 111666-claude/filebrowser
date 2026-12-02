@@ -28,6 +28,14 @@
                   humanTime(link.expire)
                 }}</template>
                 <template v-else>{{ t("permanent") }}</template>
+                <div v-if="link.maxDownloads > 0" class="small">
+                  {{
+                    t("settings.shareDownloadsRemaining", {
+                      remaining: link.remainingDownloads,
+                      total: link.maxDownloads,
+                    })
+                  }}
+                </div>
               </td>
               <td v-if="authStore.user?.perm.admin">{{ link.username }}</td>
               <td class="small">

@@ -22,6 +22,12 @@
                 humanTime(link.expire)
               }}</template>
               <template v-else>{{ $t("permanent") }}</template>
+              <div v-if="link.maxDownloads > 0" class="small">
+                {{ $t("settings.shareDownloadsRemaining", {
+                  remaining: link.remainingDownloads,
+                  total: link.maxDownloads,
+                }) }}
+              </div>
             </td>
             <td class="small">
               <button
@@ -114,6 +120,16 @@
           v-model.trim="password"
           tabindex="3"
         />
+        <p>{{ $t("prompts.maxDownloads") }}</p>
+        <vue-number-input
+          center
+          controls
+          size="small"
+          :max="2147483647"
+          :min="0"
+          v-model="maxDownloads"
+          tabindex="4"
+        />
       </div>
 
       <div class="card-action">
@@ -158,6 +174,7 @@ export default {
       links: [],
       clip: null,
       password: "",
+      maxDownloads: 0,
       listing: true,
     };
   },
@@ -223,13 +240,20 @@ export default {
         let res = null;
 
         if (!this.time) {
-          res = await api.share.create(this.url, this.password);
+          res = await api.share.create(
+            this.url,
+            this.password,
+            "",
+            "hours",
+            this.maxDownloads
+          );
         } else {
           res = await api.share.create(
             this.url,
             this.password,
             this.time,
-            this.unit
+            this.unit,
+            this.maxDownloads
           );
         }
 
@@ -239,6 +263,7 @@ export default {
         this.time = 0;
         this.unit = "hours";
         this.password = "";
+        this.maxDownloads = 0;
 
         this.listing = true;
       } catch (e) {

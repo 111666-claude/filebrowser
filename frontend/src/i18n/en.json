@@ -179,7 +179,8 @@
     "skip": "Skip",
     "forbiddenError": "Forbidden Error",
     "currentPassword": "Your password",
-    "currentPasswordMessage": "Enter your password to validate this action."
+    "currentPasswordMessage": "Enter your password to validate this action.",
+    "maxDownloads": "Maximum successful downloads (0 = unlimited)"
   },
   "search": {
     "images": "Images",
@@ -283,7 +284,8 @@
     "userUpdated": "User updated!",
     "username": "Username",
     "users": "Users",
-    "currentPassword": "Your Current Password"
+    "currentPassword": "Your Current Password",
+    "shareDownloadsRemaining": "{remaining} of {total} downloads remaining"
   },
   "sidebar": {
     "diskUsed": "{used} of {total} used",
