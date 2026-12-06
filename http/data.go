@@ -12,6 +12,7 @@ import (
 	"github.com/filebrowser/filebrowser/v2/runner"
 	"github.com/filebrowser/filebrowser/v2/settings"
 	"github.com/filebrowser/filebrowser/v2/storage"
+	"github.com/filebrowser/filebrowser/v2/trash"
 	"github.com/filebrowser/filebrowser/v2/users"
 )
 
@@ -35,7 +36,18 @@ type data struct {
 
 // Check implements rules.Checker.
 func (d *data) Check(path string) bool {
-	if d.user.HideDotfiles && rules.MatchHidden(d.rulePath(path)) {
+	rulePath := d.rulePath(path)
+
+	if d.user.HideDotfiles && rules.MatchHidden(rulePath) {
+		return false
+	}
+
+	// The trash directory is reserved: its contents are only reachable
+	// through the trash endpoints, never through the regular resource, raw,
+	// preview, search or share handlers. The check runs on the resolved
+	// (prefix-joined) path so a public share rooted at the scope root cannot
+	// expose it either.
+	if trash.IsTrashPath(rulePath) {
 		return false
 	}
 

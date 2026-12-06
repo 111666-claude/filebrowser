@@ -16,8 +16,29 @@ const DefaultMinimumPasswordLength = 12
 const DefaultFileMode = 0640
 const DefaultDirMode = 0750
 
+// DefaultTrashRetentionDays is how long trashed items stay restorable when
+// the admin enabled the trash without setting an explicit retention.
+const DefaultTrashRetentionDays = 30
+
 // AuthMethod describes an authentication method.
 type AuthMethod string
+
+// TrashSettings configures the per-user recycle bin. When enabled, deletes
+// move items into the user's own trash instead of removing them, and they
+// can be restored to their original location for RetentionDays.
+type TrashSettings struct {
+	Enabled       bool `json:"enabled"`
+	RetentionDays int  `json:"retentionDays"`
+}
+
+// Retention returns how long a trashed entry stays restorable.
+func (t TrashSettings) Retention() time.Duration {
+	days := t.RetentionDays
+	if days <= 0 {
+		days = DefaultTrashRetentionDays
+	}
+	return time.Duration(days) * 24 * time.Hour
+}
 
 // Settings contain the main settings of the application.
 type Settings struct {
@@ -38,6 +59,7 @@ type Settings struct {
 	FileMode              fs.FileMode         `json:"fileMode"`
 	DirMode               fs.FileMode         `json:"dirMode"`
 	HideDotfiles          bool                `json:"hideDotfiles"`
+	Trash                 TrashSettings       `json:"trash"`
 }
 
 // GetRules implements rules.Provider.

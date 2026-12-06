@@ -119,6 +119,13 @@ func resourceDeleteHandler(fileCache FileCache) handleFunc {
 		}
 
 		err = d.RunHook(func() error {
+			if d.settings.Trash.Enabled {
+				// Move the item into the user's trash instead of removing it
+				// permanently; the shares above are still deleted and are not
+				// revived by a later restore.
+				_, trashErr := d.trashManager().Add(r.URL.Path)
+				return trashErr
+			}
 			return d.user.Fs.RemoveAll(r.URL.Path)
 		}, "delete", r.URL.Path, "", d.user)
 
