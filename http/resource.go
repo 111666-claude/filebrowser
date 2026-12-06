@@ -36,6 +36,12 @@ var resourceGetHandler = withUser(func(w http.ResponseWriter, r *http.Request, d
 		return errToStatus(err), err
 	}
 
+	// Advertise the file's current identity and version so clients can
+	// condition later modifications (If-Match) on the resource they previewed.
+	if info, statErr := d.user.Fs.Stat(r.URL.Path); statErr == nil {
+		w.Header().Set("ETag", files.ETag(info))
+	}
+
 	encoding := r.Header.Get("X-Encoding")
 	if file.IsDir {
 		file.Sorting = d.user.Sorting
@@ -91,6 +97,8 @@ func resourceDeleteHandler(fileCache FileCache) handleFunc {
 			return http.StatusForbidden, nil
 		}
 
+		defer lockConditional(r)()
+
 		file, err := files.NewFileInfo(&files.FileOptions{
 			Fs:         d.user.Fs,
 			Path:       r.URL.Path,
@@ -101,6 +109,10 @@ func resourceDeleteHandler(fileCache FileCache) handleFunc {
 		})
 		if err != nil {
 			return errToStatus(err), err
+		}
+
+		if status, err := checkIfMatch(r, d.user.Fs, r.URL.Path); err != nil || status != 0 {
+			return status, err
 		}
 
 		if err = checkDescendants(d, r.URL.Path, ""); err != nil {
@@ -136,12 +148,18 @@ func resourcePostHandler(fileCache FileCache) handleFunc {
 			return http.StatusForbidden, nil
 		}
 
+		defer lockConditional(r)()
+
 		// Directories creation on POST.
 		if strings.HasSuffix(r.URL.Path, "/") {
 			err := d.RunHook(func() error {
 				return d.user.Fs.MkdirAll(r.URL.Path, d.settings.DirMode)
 			}, "upload", r.URL.Path, "", d.user)
 			return errToStatus(err), err
+		}
+
+		if status, err := checkIfMatch(r, d.user.Fs, r.URL.Path); err != nil || status != 0 {
+			return status, err
 		}
 
 		file, err := files.NewFileInfo(&files.FileOptions{
@@ -174,8 +192,7 @@ func resourcePostHandler(fileCache FileCache) handleFunc {
 				return writeErr
 			}
 
-			etag := fmt.Sprintf(`"%x%x"`, info.ModTime().UnixNano(), info.Size())
-			w.Header().Set("ETag", etag)
+			w.Header().Set("ETag", files.ETag(info))
 			return nil
 		}, "upload", r.URL.Path, "", d.user)
 
@@ -197,6 +214,8 @@ var resourcePutHandler = withUser(func(w http.ResponseWriter, r *http.Request, d
 		return http.StatusMethodNotAllowed, nil
 	}
 
+	defer lockConditional(r)()
+
 	exists, err := afero.Exists(d.user.Fs, r.URL.Path)
 	if err != nil {
 		return http.StatusInternalServerError, err
@@ -205,14 +224,17 @@ var resourcePutHandler = withUser(func(w http.ResponseWriter, r *http.Request, d
 		return http.StatusNotFound, nil
 	}
 
+	if status, err := checkIfMatch(r, d.user.Fs, r.URL.Path); err != nil || status != 0 {
+		return status, err
+	}
+
 	err = d.RunHook(func() error {
 		info, writeErr := writeFile(d.user.Fs, r.URL.Path, r.Body, d.settings.FileMode, d.settings.DirMode)
 		if writeErr != nil {
 			return writeErr
 		}
 
-		etag := fmt.Sprintf(`"%x%x"`, info.ModTime().UnixNano(), info.Size())
-		w.Header().Set("ETag", etag)
+		w.Header().Set("ETag", files.ETag(info))
 		return nil
 	}, "save", r.URL.Path, "", d.user)
 
@@ -235,6 +257,12 @@ func resourcePatchHandler(fileCache FileCache) handleFunc {
 		}
 		if dst == "/" || src == "/" {
 			return http.StatusForbidden, nil
+		}
+
+		defer lockConditional(r)()
+
+		if status, err := checkIfMatch(r, d.user.Fs, src); err != nil || status != 0 {
+			return status, err
 		}
 
 		err = checkParent(src, dst)
