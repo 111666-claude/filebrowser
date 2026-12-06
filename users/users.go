@@ -36,6 +36,12 @@ type User struct {
 	HideDotfiles          bool          `json:"hideDotfiles"`
 	DateFormat            bool          `json:"dateFormat"`
 	AceEditorTheme        string        `json:"aceEditorTheme"`
+	// Disabled marks a deactivated account. Disabled users keep their stored
+	// record (and token history) but must not be granted new access: they
+	// cannot be added to a share recipient list and recipient-restricted
+	// shares deny their requests even with a valid login token. Defaults to
+	// false so existing accounts are unaffected.
+	Disabled bool `json:"disabled"`
 }
 
 // GetRules implements rules.Provider.

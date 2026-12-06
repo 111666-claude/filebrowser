@@ -15,6 +15,9 @@ interface IUser {
   viewMode: ViewModeType;
   sorting?: Sorting;
   aceEditorTheme: string;
+  // Deactivated accounts cannot be added to share recipient lists and are
+  // denied recipient-restricted shares even with a valid login token.
+  disabled?: boolean;
 }
 
 type ViewModeType = "list" | "mosaic" | "mosaic gallery";

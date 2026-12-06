@@ -96,7 +96,7 @@ func TestDeleteWithPathPrefixTrailingSlash(t *testing.T) {
 		{Hash: "u1-a", Path: "/a", UserID: 1},
 		{Hash: "u1-a-child", Path: "/a/child.txt", UserID: 1},
 		{Hash: "u1-abc", Path: "/abc", UserID: 1}, // sibling sharing a byte prefix
-		{Hash: "u2-a", Path: "/a", UserID: 2},      // other user, must remain
+		{Hash: "u2-a", Path: "/a", UserID: 2},     // other user, must remain
 	}
 	for _, l := range links {
 		if err := s.Save(l); err != nil {
@@ -131,5 +131,61 @@ func TestDeleteWithPathPrefixNoMatch(t *testing.T) {
 	// must be treated as a no-op rather than surfaced as an error.
 	if err := s.DeleteWithPathPrefix("/a", 1); err != nil {
 		t.Fatalf("DeleteWithPathPrefix on empty store returned error: %v", err)
+	}
+}
+
+// TestShareRecipientsPersistence ensures the optional recipient allow-list and
+// its restricted-mode flag survive a bolt/storm JSON round-trip, including an
+// explicit empty list (deny-all) which must not collapse back to nil.
+func TestShareRecipientsPersistence(t *testing.T) {
+	t.Parallel()
+
+	s := newTestShareBackend(t)
+
+	links := []*share.Link{
+		{
+			Hash:                "with-list",
+			Path:                "/proj",
+			UserID:              1,
+			RecipientRestricted: true,
+			Recipients:          []uint{2, 3},
+		},
+		{
+			Hash:                "empty-list",
+			Path:                "/empty",
+			UserID:              1,
+			RecipientRestricted: true,
+			Recipients:          []uint{},
+		},
+		{Hash: "legacy", Path: "/old", UserID: 1},
+	}
+	for _, l := range links {
+		if err := s.Save(l); err != nil {
+			t.Fatalf("save %s: %v", l.Hash, err)
+		}
+	}
+
+	got, err := s.GetByHash("with-list")
+	if err != nil {
+		t.Fatalf("GetByHash with-list: %v", err)
+	}
+	if !got.RecipientRestricted || len(got.Recipients) != 2 || got.Recipients[0] != 2 || got.Recipients[1] != 3 {
+		t.Fatalf("with-list round-trip = %#v", got)
+	}
+
+	empty, err := s.GetByHash("empty-list")
+	if err != nil {
+		t.Fatalf("GetByHash empty-list: %v", err)
+	}
+	if !empty.RecipientRestricted || empty.Recipients == nil || len(empty.Recipients) != 0 {
+		t.Fatalf("empty-list round-trip = restricted=%v recipients=%#v", empty.RecipientRestricted, empty.Recipients)
+	}
+
+	legacy, err := s.GetByHash("legacy")
+	if err != nil {
+		t.Fatalf("GetByHash legacy: %v", err)
+	}
+	if legacy.RecipientRestricted || legacy.Recipients != nil {
+		t.Fatalf("legacy link changed: %#v", legacy)
 	}
 }

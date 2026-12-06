@@ -27,6 +27,18 @@ var withHashFile = func(fn handleFunc) handleFunc {
 			return status, err
 		}
 
+		// Optional recipient allow-list. This is the ONLY authorization gate
+		// for the public share surface and sits in the shared wrapper used by
+		// the metadata handler, the single-file download and the directory
+		// archive download, so all three make the same decision. The link and
+		// the user are reloaded per request; revoking a recipient here takes
+		// effect immediately. Shares without an explicit list keep the
+		// historical link+password behavior.
+		status, err = authorizeShareRecipient(r, d, link)
+		if status != 0 || err != nil {
+			return status, err
+		}
+
 		user, err := d.store.Users.Get(d.server.Root, d.server.FollowExternalSymlinks, link.UserID)
 		if err != nil {
 			return errToStatus(err), err

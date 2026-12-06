@@ -24,20 +24,28 @@ import (
 // would be crackable offline) and the bypass Token — exposing only whether the
 // share is password-protected via HasPassword.
 type shareResponse struct {
-	Hash        string `json:"hash"`
-	Path        string `json:"path"`
-	UserID      uint   `json:"userID"`
-	Expire      int64  `json:"expire"`
-	HasPassword bool   `json:"hasPassword"`
+	Hash                string `json:"hash"`
+	Path                string `json:"path"`
+	UserID              uint   `json:"userID"`
+	Expire              int64  `json:"expire"`
+	HasPassword         bool   `json:"hasPassword"`
+	Recipients          []uint `json:"recipients"`
+	RecipientRestricted bool   `json:"recipientRestricted"`
 }
 
 func toShareResponse(l *share.Link) *shareResponse {
+	recipients := l.Recipients
+	if recipients == nil {
+		recipients = []uint{}
+	}
 	return &shareResponse{
-		Hash:        l.Hash,
-		Path:        l.Path,
-		UserID:      l.UserID,
-		Expire:      l.Expire,
-		HasPassword: l.PasswordHash != "",
+		Hash:                l.Hash,
+		Path:                l.Path,
+		UserID:              l.UserID,
+		Expire:              l.Expire,
+		HasPassword:         l.PasswordHash != "",
+		Recipients:          recipients,
+		RecipientRestricted: l.RecipientRestricted,
 	}
 }
 
@@ -155,6 +163,67 @@ var shareDeleteHandler = withPermShare(func(_ http.ResponseWriter, r *http.Reque
 	return errToStatus(err), err
 })
 
+// shareUpdateHandler replaces the recipient allow-list of an existing share.
+// Revocation is just a list replacement: the next public request reloads the
+// link from the store and the authorization decision is recomputed, so
+// removing a user takes effect immediately. Only the share owner or an admin
+// may update it, matching shareDeleteHandler.
+var shareUpdateHandler = withPermShare(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
+	hash := strings.TrimSuffix(r.URL.Path, "/")
+	hash = strings.TrimPrefix(hash, "/")
+
+	if hash == "" {
+		return http.StatusBadRequest, nil
+	}
+
+	link, err := d.store.Share.GetByHash(hash)
+	if err != nil {
+		return errToStatus(err), err
+	}
+
+	if link.UserID != d.user.ID && !d.user.Perm.Admin {
+		return http.StatusForbidden, nil
+	}
+
+	var body share.UpdateBody
+	if r.Body == nil {
+		return http.StatusBadRequest, fmt.Errorf("request body is required")
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		return http.StatusBadRequest, fmt.Errorf("failed to decode body: %w", err)
+	}
+	defer r.Body.Close()
+
+	if len(body.Recipients) == 0 {
+		return http.StatusBadRequest, fmt.Errorf("recipients field is required")
+	}
+
+	recipientIDs, restricted, err := parseRecipientList(body.Recipients)
+	if err != nil {
+		return http.StatusBadRequest, err
+	}
+
+	if restricted {
+		validated, status, validateErr := validateShareRecipients(d.store, d.server, recipientIDs)
+		if validateErr != nil {
+			return status, validateErr
+		}
+		link.Recipients = validated
+		link.RecipientRestricted = true
+	} else {
+		// Explicit null: remove the recipient restriction and restore the
+		// legacy link+password behavior for this share.
+		link.Recipients = nil
+		link.RecipientRestricted = false
+	}
+
+	if err := d.store.Share.Save(link); err != nil {
+		return http.StatusInternalServerError, err
+	}
+
+	return renderJSON(w, r, toShareResponse(link))
+})
+
 var sharePostHandler = withPermShare(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	// Only allow sharing paths that currently exist. Otherwise a share could be
 	// created for a non-existent path and would silently start exposing
@@ -176,8 +245,22 @@ var sharePostHandler = withPermShare(func(w http.ResponseWriter, r *http.Request
 		defer r.Body.Close()
 	}
 
+	recipientIDs, recipientRestricted, err := parseRecipientList(body.Recipients)
+	if err != nil {
+		return http.StatusBadRequest, err
+	}
+	if recipientRestricted {
+		validated, status, validateErr := validateShareRecipients(d.store, d.server, recipientIDs)
+		if validateErr != nil {
+			return status, validateErr
+		}
+		recipientIDs = validated
+	} else {
+		recipientIDs = nil
+	}
+
 	bytes := make([]byte, 6)
-	_, err := rand.Read(bytes)
+	_, err = rand.Read(bytes)
 	if err != nil {
 		return http.StatusInternalServerError, err
 	}
@@ -222,12 +305,14 @@ var sharePostHandler = withPermShare(func(w http.ResponseWriter, r *http.Request
 	}
 
 	s = &share.Link{
-		Path:         r.URL.Path,
-		Hash:         str,
-		Expire:       expire,
-		UserID:       d.user.ID,
-		PasswordHash: string(hash),
-		Token:        token,
+		Path:                r.URL.Path,
+		Hash:                str,
+		Expire:              expire,
+		UserID:              d.user.ID,
+		PasswordHash:        string(hash),
+		Token:               token,
+		Recipients:          recipientIDs,
+		RecipientRestricted: recipientRestricted,
 	}
 
 	if err := d.store.Share.Save(s); err != nil {
