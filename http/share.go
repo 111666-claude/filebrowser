@@ -2,10 +2,13 @@ package fbhttp
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"sort"
@@ -14,8 +17,10 @@ import (
 	"time"
 
 	fberrors "github.com/filebrowser/filebrowser/v2/errors"
+	"github.com/filebrowser/filebrowser/v2/files"
 	"github.com/filebrowser/filebrowser/v2/share"
 	"github.com/filebrowser/filebrowser/v2/users"
+	"github.com/spf13/afero"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -29,6 +34,7 @@ type shareResponse struct {
 	UserID      uint   `json:"userID"`
 	Expire      int64  `json:"expire"`
 	HasPassword bool   `json:"hasPassword"`
+	Pinned      bool   `json:"pinned"`
 }
 
 func toShareResponse(l *share.Link) *shareResponse {
@@ -38,6 +44,7 @@ func toShareResponse(l *share.Link) *shareResponse {
 		UserID:      l.UserID,
 		Expire:      l.Expire,
 		HasPassword: l.PasswordHash != "",
+		Pinned:      l.Pinned,
 	}
 }
 
@@ -163,7 +170,15 @@ var sharePostHandler = withPermShare(func(w http.ResponseWriter, r *http.Request
 	// d.user.Fs is scoped, so Stat also refuses to follow a symlink whose target
 	// escapes the user's scope: that returns a permission error here and so
 	// blocks creating a share that points out of scope.
-	if _, err := d.user.Fs.Stat(r.URL.Path); err != nil {
+	source, err := files.NewFileInfo(&files.FileOptions{
+		Fs:         d.user.Fs,
+		Path:       r.URL.Path,
+		Modify:     false,
+		Expand:     false,
+		ReadHeader: d.server.TypeDetectionByHeader,
+		Checker:    d,
+	})
+	if err != nil {
 		return errToStatus(err), err
 	}
 
@@ -176,8 +191,16 @@ var sharePostHandler = withPermShare(func(w http.ResponseWriter, r *http.Request
 		defer r.Body.Close()
 	}
 
+	// A version pin freezes the identity of one file's bytes. Directory shares
+	// resolve each member on every request and keep their existing, dynamic
+	// semantics, so pinning them is meaningless and is rejected rather than
+	// silently ignored.
+	if body.PinVersion && source.IsDir {
+		return http.StatusBadRequest, fberrors.ErrInvalidRequestParams
+	}
+
 	bytes := make([]byte, 6)
-	_, err := rand.Read(bytes)
+	_, err = rand.Read(bytes)
 	if err != nil {
 		return http.StatusInternalServerError, err
 	}
@@ -230,12 +253,45 @@ var sharePostHandler = withPermShare(func(w http.ResponseWriter, r *http.Request
 		Token:        token,
 	}
 
+	if body.PinVersion {
+		// Record the unforgeable content identity of the file as it exists right
+		// now. Download requests recompute this identity and refuse to serve any
+		// other bytes, so a same-name replacement can never be exposed through
+		// this link.
+		size, digest, err := hashSharedFile(d.user.Fs, r.URL.Path)
+		if err != nil {
+			return errToStatus(err), err
+		}
+		s.Pinned = true
+		s.PinnedSize = size
+		s.PinnedHash = digest
+	}
+
 	if err := d.store.Share.Save(s); err != nil {
 		return http.StatusInternalServerError, err
 	}
 
 	return renderJSON(w, r, toShareResponse(s))
 })
+
+// hashSharedFile returns the size and lowercase hex SHA-256 digest of the file
+// at path in fs. It streams the content so pinning a large file does not load
+// it entirely into memory.
+func hashSharedFile(fs afero.Fs, path string) (int64, string, error) {
+	fd, err := fs.Open(path)
+	if err != nil {
+		return 0, "", err
+	}
+	defer fd.Close()
+
+	h := sha256.New()
+	size, err := io.Copy(h, fd)
+	if err != nil {
+		return 0, "", err
+	}
+
+	return size, hex.EncodeToString(h.Sum(nil)), nil
+}
 
 func getSharePasswordHash(body share.CreateBody) (data []byte, statuscode int, err error) {
 	if body.Password == "" {

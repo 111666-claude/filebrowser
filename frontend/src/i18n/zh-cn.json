@@ -68,7 +68,8 @@
     "forbidden": "权限不足，拒绝访问",
     "internal": "服务器内部错误",
     "notFound": "该位置无法访问。",
-    "connection": "无法连接服务器"
+    "connection": "无法连接服务器",
+    "versionGone": "所分享的文件版本已不可用。"
   },
   "files": {
     "body": "内容",
@@ -166,6 +167,7 @@
     "uploadFiles": "正在上传 {files} ...",
     "uploadMessage": "请选择上传选项",
     "optionalPassword": "密码（选填，留空则无需密码）",
+    "pinVersion": "固定此文件版本",
     "resolution": "分辨率",
     "discardEditorChanges": "是否放弃已修改的内容？",
     "replaceOrSkip": "替换或跳过文件",

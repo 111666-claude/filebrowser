@@ -26,6 +26,7 @@ interface Share {
   expire?: any;
   userID?: number;
   hasPassword?: boolean;
+  pinned?: boolean;
   username?: string;
 }
 

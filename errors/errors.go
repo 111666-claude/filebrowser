@@ -24,6 +24,11 @@ var (
 	ErrRootUserDeletion         = errors.New("the sole admin can't be deleted")
 	ErrCurrentPasswordIncorrect = errors.New("the current password is incorrect")
 	ErrShareRequiresDownload    = errors.New("permission to share requires permission to download")
+	// ErrShareVersionInvalid is returned by a version-pinned share when the
+	// source file no longer matches the content identity captured at creation
+	// time: it has been replaced, moved or deleted. The share must never serve
+	// the new content found at the same path.
+	ErrShareVersionInvalid = errors.New("the shared file version is no longer available")
 )
 
 type ErrShortPassword struct {

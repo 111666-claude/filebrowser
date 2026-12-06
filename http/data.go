@@ -31,6 +31,20 @@ type data struct {
 	// original scope — are still matched against the real path instead of the
 	// rebased one. Empty for regular requests.
 	checkerPrefix string
+
+	// pin holds the immutable byte snapshot for a version-pinned public share.
+	// The download is served entirely from that snapshot, so replacing, moving or
+	// deleting the source file cannot change any response byte. Nil for ordinary
+	// shares and directory shares.
+	pin *pinnedShare
+}
+
+// pinnedShare carries the immutable snapshot of the pinned bytes through
+// request handling. Every download is reconciled to and served from this
+// snapshot, so concurrent changes to the source file cannot alter the
+// response.
+type pinnedShare struct {
+	snapshot []byte
 }
 
 // Check implements rules.Checker.

@@ -34,6 +34,10 @@ const errors: {
     icon: "gps_off",
     message: "errors.notFound",
   },
+  410: {
+    icon: "inventory_2",
+    message: "errors.versionGone",
+  },
   500: {
     icon: "error_outline",
     message: "errors.internal",

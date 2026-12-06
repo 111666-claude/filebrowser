@@ -82,6 +82,8 @@ func errToStatus(err error) int {
 		return http.StatusForbidden
 	case os.IsNotExist(err), errors.Is(err, libErrors.ErrNotExist):
 		return http.StatusNotFound
+	case errors.Is(err, libErrors.ErrShareVersionInvalid):
+		return http.StatusGone
 	case os.IsExist(err), errors.Is(err, libErrors.ErrExist):
 		return http.StatusConflict
 	case errors.Is(err, libErrors.ErrPermissionDenied):

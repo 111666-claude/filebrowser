@@ -19,7 +19,8 @@ export async function create(
   url: string,
   password = "",
   expires = "",
-  unit = "hours"
+  unit = "hours",
+  pinVersion = false
 ) {
   url = removePrefix(url);
   url = `/api/share${url}`;
@@ -27,11 +28,12 @@ export async function create(
     url += `?expires=${expires}&unit=${unit}`;
   }
   let body = "{}";
-  if (password != "" || expires !== "" || unit !== "hours") {
+  if (password != "" || expires !== "" || unit !== "hours" || pinVersion) {
     body = JSON.stringify({
       password: password,
       expires: expires.toString(), // backend expects string not number
       unit: unit,
+      pinVersion: pinVersion,
     });
   }
   return fetchJSON(url, {

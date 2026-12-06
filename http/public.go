@@ -5,14 +5,32 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
 
+	fberrors "github.com/filebrowser/filebrowser/v2/errors"
 	"github.com/filebrowser/filebrowser/v2/files"
 	"github.com/filebrowser/filebrowser/v2/share"
 	"golang.org/x/crypto/bcrypt"
 )
+
+// pinnedInvalidationErr normalises a missing-source error on a version-pinned
+// share into the explicit "version unavailable" error. For a pinned link a
+// deleted or moved source is an invalidation, never a plain 404, so callers
+// cannot confuse it with a malformed link and the client can show a distinct
+// state. Permission and rule failures are passed through untouched.
+func pinnedInvalidationErr(link *share.Link, err error) error {
+	if link.Pinned && (os.IsNotExist(err) || errors.Is(err, fberrors.ErrNotExist)) {
+		return fberrors.ErrShareVersionInvalid
+	}
+	return err
+}
+
+func pinnedInvalidationStatus(link *share.Link, err error) int {
+	return errToStatus(pinnedInvalidationErr(link, err))
+}
 
 var withHashFile = func(fn handleFunc) handleFunc {
 	return func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
@@ -49,7 +67,7 @@ var withHashFile = func(fn handleFunc) handleFunc {
 			Token:      link.Token,
 		})
 		if err != nil {
-			return errToStatus(err), err
+			return pinnedInvalidationStatus(link, err), pinnedInvalidationErr(link, err)
 		}
 
 		// share base path. Canonicalized because it roots both the rebased
@@ -85,13 +103,29 @@ var withHashFile = func(fn handleFunc) handleFunc {
 			Token:   link.Token,
 		})
 		if err != nil {
-			return errToStatus(err), err
+			return pinnedInvalidationStatus(link, err), pinnedInvalidationErr(link, err)
 		}
 
 		if file.IsDir {
 			// extract name from the last directory in the path
 			name := filepath.Base(strings.TrimRight(link.Path, string(filepath.Separator)))
 			file.Name = name
+		}
+
+		// A version-pinned share only resolves to one immutable file. Prove the
+		// current bytes are still the pinned version before any handler can read
+		// or serve them; otherwise invalidate the link explicitly. This must run
+		// after the filesystem rebased onto the share path and after rules have
+		// been applied, and only for single-file shares.
+		if link.Pinned {
+			if file.IsDir || filePath != "" {
+				return http.StatusGone, fberrors.ErrShareVersionInvalid
+			}
+			snapshot, err := verifyPinnedShare(link, file)
+			if err != nil {
+				return errToStatus(err), err
+			}
+			d.pin = &pinnedShare{snapshot: snapshot}
 		}
 
 		d.raw = file
@@ -131,6 +165,12 @@ var publicShareHandler = withHashFile(func(w http.ResponseWriter, r *http.Reques
 var publicDlHandler = withHashFile(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 	file := d.raw.(*files.FileInfo)
 	if !file.IsDir {
+		// Pinned shares serve the immutable snapshot verified in withHashFile,
+		// never the live path, so a replacement landing at the same name cannot
+		// change the response.
+		if d.pin != nil {
+			return servePinnedFile(w, r, file, d.pin.snapshot)
+		}
 		return rawFileHandler(w, r, file)
 	}
 

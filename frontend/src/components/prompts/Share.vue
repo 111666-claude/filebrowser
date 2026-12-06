@@ -16,7 +16,16 @@
           </tr>
 
           <tr v-for="link in links" :key="link.hash">
-            <td>{{ link.hash }}</td>
+            <td>
+              {{ link.hash }}
+              <i
+                v-if="link.pinned"
+                class="material-icons share__pin-badge"
+                :aria-label="$t('prompts.pinVersion')"
+                :title="$t('prompts.pinVersion')"
+                >push_pin</i
+              >
+            </td>
             <td>
               <template v-if="link.expire !== 0">{{
                 humanTime(link.expire)
@@ -114,6 +123,10 @@
           v-model.trim="password"
           tabindex="3"
         />
+        <label v-if="canPin" class="share__pin">
+          <input type="checkbox" v-model="pinVersion" tabindex="4" />
+          <span>{{ $t("prompts.pinVersion") }}</span>
+        </label>
       </div>
 
       <div class="card-action">
@@ -122,7 +135,7 @@
           @click="() => switchListing()"
           :aria-label="$t('buttons.cancel')"
           :title="$t('buttons.cancel')"
-          tabindex="5"
+          tabindex="6"
         >
           {{ $t("buttons.cancel") }}
         </button>
@@ -132,7 +145,7 @@
           @click="submit"
           :aria-label="$t('buttons.share')"
           :title="$t('buttons.share')"
-          tabindex="4"
+          tabindex="5"
         >
           {{ $t("buttons.share") }}
         </button>
@@ -158,6 +171,7 @@ export default {
       links: [],
       clip: null,
       password: "",
+      pinVersion: false,
       listing: true,
     };
   },
@@ -180,6 +194,16 @@ export default {
       }
 
       return this.req.items[this.selected[0]].url;
+    },
+    // Version pinning freezes one file's bytes; directory shares keep their
+    // dynamic listing semantics, so the control is only offered for a single
+    // selected file.
+    canPin() {
+      if (!this.isListing || this.selectedCount !== 1) {
+        return false;
+      }
+      const item = this.req.items[this.selected[0]];
+      return !!item && !item.isDir;
     },
   },
   async beforeMount() {
@@ -223,13 +247,20 @@ export default {
         let res = null;
 
         if (!this.time) {
-          res = await api.share.create(this.url, this.password);
+          res = await api.share.create(
+            this.url,
+            this.password,
+            "",
+            "hours",
+            this.pinVersion
+          );
         } else {
           res = await api.share.create(
             this.url,
             this.password,
             this.time,
-            this.unit
+            this.unit,
+            this.pinVersion
           );
         }
 
@@ -239,6 +270,7 @@ export default {
         this.time = 0;
         this.unit = "hours";
         this.password = "";
+        this.pinVersion = false;
 
         this.listing = true;
       } catch (e) {
@@ -290,3 +322,19 @@ export default {
   },
 };
 </script>
+
+<style scoped>
+.share__pin {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  margin-top: 0.75em;
+}
+
+.share__pin-badge {
+  font-size: 1em;
+  vertical-align: middle;
+  margin-left: 0.35em;
+  color: var(--primary, #1976d2);
+}
+</style>
