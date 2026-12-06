@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	fberrors "github.com/filebrowser/filebrowser/v2/errors"
 	"github.com/filebrowser/filebrowser/v2/files"
 	"github.com/spf13/afero"
 )
@@ -42,6 +43,15 @@ func tusPostHandler(cache UploadCache) handleFunc {
 	return withUser(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 		if !d.user.Perm.Create || !d.Check(r.URL.Path) {
 			return http.StatusForbidden, nil
+		}
+
+		// Creating a new upload, overriding an existing one, or creating the
+		// missing parent directory all write into the target directory, so the
+		// guard runs before anything touches the filesystem. Nonexistent paths
+		// are resolved against their nearest existing ancestor, which is where
+		// the write would land.
+		if status, err := d.checkRetention(r.URL.Path); err != nil {
+			return status, err
 		}
 
 		file, err := files.NewFileInfo(&files.FileOptions{
@@ -110,10 +120,17 @@ func tusPostHandler(cache UploadCache) handleFunc {
 		}
 
 		// Enables the user to utilize the PATCH endpoint for uploading file data.
-		// The removal callback deletes an abandoned upload through the user's
-		// scoped filesystem, so eviction cannot follow a symlink out of scope.
+		// The removal callback runs if the upload is abandoned and later evicted
+		// from the cache. It deletes through the user's scoped filesystem, so
+		// eviction cannot follow a symlink out of scope, and it re-reads the
+		// settings so a retention lock placed during the upload window stops the
+		// partial file from being deleted.
 		uploadPath := r.URL.Path
 		cache.Register(file.RealPath(), uploadLength, func() error {
+			set, err := d.store.Settings.Get()
+			if err == nil && d.retentionLockedIn(set, uploadPath) {
+				return fberrors.ErrRetentionLocked
+			}
 			return d.user.Fs.Remove(uploadPath)
 		})
 
@@ -165,6 +182,10 @@ func tusPatchHandler(cache UploadCache) handleFunc {
 		}
 		if r.Header.Get("Content-Type") != "application/offset+octet-stream" {
 			return http.StatusUnsupportedMediaType, nil
+		}
+
+		if status, err := d.checkRetention(r.URL.Path); err != nil {
+			return status, err
 		}
 
 		uploadOffset, err := getUploadOffset(r)
@@ -253,6 +274,12 @@ func tusPatchHandler(cache UploadCache) handleFunc {
 		w.Header().Set("Upload-Offset", strconv.FormatInt(newOffset, 10))
 
 		if newOffset >= uploadLength {
+			// A lock set after the upload started must still be observed at
+			// the moment of completion: refuse to mark it done while the
+			// directory is protected.
+			if status, err := d.checkRetention(r.URL.Path); err != nil {
+				return status, err
+			}
 			cache.Complete(file.RealPath())
 			_ = d.RunHook(func() error { return nil }, "upload", r.URL.Path, "", d.user)
 		}
@@ -265,6 +292,10 @@ func tusDeleteHandler(cache UploadCache) handleFunc {
 	return withUser(func(_ http.ResponseWriter, r *http.Request, d *data) (int, error) {
 		if r.URL.Path == "/" || !d.user.Perm.Delete {
 			return http.StatusForbidden, nil
+		}
+
+		if status, err := d.checkRetention(r.URL.Path); err != nil {
+			return status, err
 		}
 
 		file, err := files.NewFileInfo(&files.FileOptions{

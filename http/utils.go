@@ -85,6 +85,12 @@ func errToStatus(err error) int {
 		return http.StatusForbidden
 	case errors.Is(err, libErrors.ErrInvalidRequestParams):
 		return http.StatusBadRequest
+	case errors.Is(err, libErrors.ErrShareRequiresDownload):
+		return http.StatusForbidden
+	case errors.Is(err, libErrors.ErrRetentionLocked):
+		return http.StatusLocked
+	case errors.Is(err, libErrors.ErrRetentionPathNotFound):
+		return http.StatusNotFound
 	case errors.Is(err, libErrors.ErrRootUserDeletion):
 		return http.StatusForbidden
 	case errors.Is(err, imgErrors.ErrImageTooLarge):

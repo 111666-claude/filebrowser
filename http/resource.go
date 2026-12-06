@@ -91,6 +91,10 @@ func resourceDeleteHandler(fileCache FileCache) handleFunc {
 			return http.StatusForbidden, nil
 		}
 
+		if status, err := d.checkRetention(r.URL.Path); err != nil {
+			return status, err
+		}
+
 		file, err := files.NewFileInfo(&files.FileOptions{
 			Fs:         d.user.Fs,
 			Path:       r.URL.Path,
@@ -134,10 +138,17 @@ func resourcePostHandler(fileCache FileCache) handleFunc {
 
 		// Directories creation on POST.
 		if strings.HasSuffix(r.URL.Path, "/") {
+			if status, err := d.checkRetention(r.URL.Path); err != nil {
+				return status, err
+			}
 			err := d.RunHook(func() error {
 				return d.user.Fs.MkdirAll(r.URL.Path, d.settings.DirMode)
 			}, "upload", r.URL.Path, "", d.user)
 			return errToStatus(err), err
+		}
+
+		if status, err := d.checkRetention(r.URL.Path); err != nil {
+			return status, err
 		}
 
 		file, err := files.NewFileInfo(&files.FileOptions{
@@ -193,6 +204,10 @@ var resourcePutHandler = withUser(func(w http.ResponseWriter, r *http.Request, d
 		return http.StatusMethodNotAllowed, nil
 	}
 
+	if status, err := d.checkRetention(r.URL.Path); err != nil {
+		return status, err
+	}
+
 	exists, err := afero.Exists(d.user.Fs, r.URL.Path)
 	if err != nil {
 		return http.StatusInternalServerError, err
@@ -231,6 +246,20 @@ func resourcePatchHandler(fileCache FileCache) handleFunc {
 		}
 		if dst == "/" || src == "/" {
 			return http.StatusForbidden, nil
+		}
+
+		// A move or rename must not remove bytes from a locked directory, and
+		// must not relocate a locked directory out from under its lock. Check
+		// both ends: the source supplies the protected bytes, the destination
+		// supplies where they would land. A copy leaves the source untouched,
+		// so only its destination is guarded.
+		if action != "copy" {
+			if status, err := d.checkRetention(src); err != nil {
+				return status, err
+			}
+		}
+		if status, err := d.checkRetention(dst); err != nil {
+			return status, err
 		}
 
 		err = checkParent(src, dst)

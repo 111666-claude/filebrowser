@@ -48,6 +48,8 @@
           <p class="small">{{ t("settings.globalRules") }}</p>
           <rules v-model:rules="settings.rules" />
 
+          <retention />
+
           <div v-if="enableExec">
             <h3>{{ t("settings.executeOnShell") }}</h3>
             <p class="small">{{ t("settings.executeOnShellDescription") }}</p>
@@ -249,6 +251,7 @@
 import { settings as api } from "@/api";
 import { StatusError } from "@/api/utils";
 import Rules from "@/components/settings/Rules.vue";
+import Retention from "@/components/settings/Retention.vue";
 import Themes from "@/components/settings/Themes.vue";
 import UserForm from "@/components/settings/UserForm.vue";
 import { useLayoutStore } from "@/stores/layout";

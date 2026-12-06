@@ -58,6 +58,10 @@ func (s *Storage) Get() (*Settings, error) {
 		set.DirMode = DefaultDirMode
 	}
 
+	// Retention is empty in settings saved before the feature existed, so
+	// pre-existing directories stay unlocked. Normalize only.
+	set.Retention.Clean()
+
 	return set, nil
 }
 
@@ -90,6 +94,8 @@ func (s *Storage) Save(set *Settings) error {
 	if set.Rules == nil {
 		set.Rules = []rules.Rule{}
 	}
+
+	set.Retention.Clean()
 
 	if set.Shell == nil {
 		set.Shell = []string{}

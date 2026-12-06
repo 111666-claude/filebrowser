@@ -61,6 +61,11 @@ var settingsPutHandler = withAdmin(func(_ http.ResponseWriter, r *http.Request, 
 	d.settings.Commands = req.Commands
 	d.settings.HideLoginButton = req.HideLoginButton
 
+	// Retention locks are deliberately not part of this payload. They are
+	// changed only through /api/retention, which validates the target and
+	// writes an audit entry, so an ordinary settings update cannot clear a
+	// hold (or forge one) silently.
+
 	err = d.store.Settings.Save(d.settings)
 	return errToStatus(err), err
 })

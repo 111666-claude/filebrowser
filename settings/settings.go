@@ -34,6 +34,7 @@ type Settings struct {
 	Commands              map[string][]string `json:"commands"`
 	Shell                 []string            `json:"shell"`
 	Rules                 []rules.Rule        `json:"rules"`
+	Retention             Retention           `json:"retention"`
 	MinimumPasswordLength uint                `json:"minimumPasswordLength"`
 	FileMode              fs.FileMode         `json:"fileMode"`
 	DirMode               fs.FileMode         `json:"dirMode"`
@@ -43,6 +44,13 @@ type Settings struct {
 // GetRules implements rules.Provider.
 func (s *Settings) GetRules() []rules.Rule {
 	return s.Rules
+}
+
+// RetentionRelation reports, for userID, whether p lies inside an active
+// retention lock (inside) or contains one (ancestor). fold is set when the
+// server filesystem is case-insensitive.
+func (s *Settings) RetentionRelation(userID uint, p string, fold bool) (inside, ancestor bool) {
+	return s.Retention.Relation(userID, p, fold, Now())
 }
 
 // Server specific settings.

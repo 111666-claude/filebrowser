@@ -11,6 +11,34 @@ interface ISettings {
   tus: SettingsTus;
   shell: string[];
   commands: SettingsCommand;
+  retention?: SettingsRetention;
+}
+
+interface SettingsRetention {
+  locks: RetentionLock[];
+  events: RetentionEvent[];
+}
+
+interface RetentionLock {
+  id: string;
+  userID: number;
+  path: string;
+  expiresAt: string;
+  createdBy: string;
+  reason?: string;
+}
+
+interface RetentionEvent {
+  time: string;
+  action: "lock" | "extend" | "unlock";
+  userID: number;
+  actorID: number;
+  actorUsername: string;
+  path: string;
+  lockID: string;
+  expiresAt?: string;
+  reason?: string;
+  early?: boolean;
 }
 
 interface SettingsDefaults {

@@ -156,6 +156,64 @@ func (s *ScopedFs) within(p string) (bool, error) {
 	return resolved == root || strings.HasPrefix(resolved, prefix), nil
 }
 
+// ResolveRealPath resolves a virtual path in a user filesystem to the real
+// on-disk path it denotes, following symbolic links. A path that does not
+// exist yet is resolved against its nearest existing ancestor and the
+// remaining name components are joined lexically, so a write that would
+// create the file can still be attributed to the directory it lands in.
+//
+// It reports false when the filesystem is not rooted on a base path or the
+// path cannot be resolved at all; callers treat that as "no alias known".
+func ResolveRealPath(userFs afero.Fs, name string) (string, bool) {
+	base := BasePath(userFs)
+	if base == nil {
+		return "", false
+	}
+
+	target := afero.FullBaseFsPath(base, name)
+	rest := ""
+	for {
+		resolved, err := filepath.EvalSymlinks(target)
+		if err == nil {
+			if rest == "" {
+				return resolved, true
+			}
+			return filepath.Join(resolved, rest), true
+		}
+		if !errors.Is(err, fs.ErrNotExist) && !os.IsNotExist(err) {
+			return "", false
+		}
+
+		parent := filepath.Dir(target)
+		if parent == target {
+			return "", false
+		}
+		rest = filepath.Join(filepath.Base(target), rest)
+		target = parent
+	}
+}
+
+// SameRealPath reports whether a and b name the same on-disk location, or
+// whether one is an ancestor of the other. It mirrors the relation rules use,
+// so an alias — a symlink or an otherwise different spelling that resolves to
+// the same directory — is attributed to the same protected subtree.
+//
+// When fold is set, paths are compared without regard to case because a
+// case-insensitive filesystem resolves differing spellings to the same file.
+func SameRealPath(a, b string, fold bool) (same, aContainsB, bContainsA bool) {
+	a = filepath.ToSlash(filepath.Clean(a))
+	b = filepath.ToSlash(filepath.Clean(b))
+	if fold {
+		a = strings.ToLower(a)
+		b = strings.ToLower(b)
+	}
+
+	if a == b {
+		return true, true, true
+	}
+	return false, strings.HasPrefix(a, b+"/"), strings.HasPrefix(b, a+"/")
+}
+
 func (s *ScopedFs) Create(name string) (afero.File, error) {
 	if err := s.guard(name); err != nil {
 		return nil, err
