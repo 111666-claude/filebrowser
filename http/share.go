@@ -24,20 +24,26 @@ import (
 // would be crackable offline) and the bypass Token — exposing only whether the
 // share is password-protected via HasPassword.
 type shareResponse struct {
-	Hash        string `json:"hash"`
-	Path        string `json:"path"`
-	UserID      uint   `json:"userID"`
-	Expire      int64  `json:"expire"`
-	HasPassword bool   `json:"hasPassword"`
+	Hash            string   `json:"hash"`
+	Path            string   `json:"path"`
+	UserID          uint     `json:"userID"`
+	Expire          int64    `json:"expire"`
+	HasPassword     bool     `json:"hasPassword"`
+	DropOnly        bool     `json:"dropOnly"`
+	MaxFileSize     int64    `json:"maxFileSize"`
+	AllowExtensions []string `json:"allowExtensions"`
 }
 
 func toShareResponse(l *share.Link) *shareResponse {
 	return &shareResponse{
-		Hash:        l.Hash,
-		Path:        l.Path,
-		UserID:      l.UserID,
-		Expire:      l.Expire,
-		HasPassword: l.PasswordHash != "",
+		Hash:            l.Hash,
+		Path:            l.Path,
+		UserID:          l.UserID,
+		Expire:          l.Expire,
+		HasPassword:     l.PasswordHash != "",
+		DropOnly:        l.DropOnly,
+		MaxFileSize:     l.MaxFileSize,
+		AllowExtensions: l.AllowExtensions,
 	}
 }
 
@@ -163,7 +169,8 @@ var sharePostHandler = withPermShare(func(w http.ResponseWriter, r *http.Request
 	// d.user.Fs is scoped, so Stat also refuses to follow a symlink whose target
 	// escapes the user's scope: that returns a permission error here and so
 	// blocks creating a share that points out of scope.
-	if _, err := d.user.Fs.Stat(r.URL.Path); err != nil {
+	sharedInfo, err := d.user.Fs.Stat(r.URL.Path)
+	if err != nil {
 		return errToStatus(err), err
 	}
 
@@ -176,8 +183,24 @@ var sharePostHandler = withPermShare(func(w http.ResponseWriter, r *http.Request
 		defer r.Body.Close()
 	}
 
+	// A drop-off link only makes sense on a directory: it uploads new files
+	// into the shared folder. Files have nowhere to receive uploads, and
+	// accepting the flag on one would create a link every public route
+	// rejects.
+	if body.DropOnly && !sharedInfo.IsDir() {
+		return http.StatusBadRequest, fmt.Errorf("drop-off shares can only be created for directories")
+	}
+
+	extensions, status, err := normalizeAllowExtensions(body.DropOnly, body.AllowExtensions)
+	if err != nil {
+		return status, err
+	}
+	if body.DropOnly && body.MaxFileSize < 0 {
+		return http.StatusBadRequest, fmt.Errorf("maxFileSize must be zero (unlimited) or positive")
+	}
+
 	bytes := make([]byte, 6)
-	_, err := rand.Read(bytes)
+	_, err = rand.Read(bytes)
 	if err != nil {
 		return http.StatusInternalServerError, err
 	}
@@ -190,6 +213,9 @@ var sharePostHandler = withPermShare(func(w http.ResponseWriter, r *http.Request
 		num, err := strconv.Atoi(body.Expires)
 		if err != nil {
 			return http.StatusInternalServerError, err
+		}
+		if num < 0 {
+			return http.StatusBadRequest, fmt.Errorf("expires must be zero or positive")
 		}
 
 		var add time.Duration
@@ -222,12 +248,15 @@ var sharePostHandler = withPermShare(func(w http.ResponseWriter, r *http.Request
 	}
 
 	s = &share.Link{
-		Path:         r.URL.Path,
-		Hash:         str,
-		Expire:       expire,
-		UserID:       d.user.ID,
-		PasswordHash: string(hash),
-		Token:        token,
+		Path:            r.URL.Path,
+		Hash:            str,
+		Expire:          expire,
+		UserID:          d.user.ID,
+		PasswordHash:    string(hash),
+		Token:           token,
+		DropOnly:        body.DropOnly,
+		MaxFileSize:     body.MaxFileSize,
+		AllowExtensions: extensions,
 	}
 
 	if err := d.store.Share.Save(s); err != nil {
@@ -236,6 +265,41 @@ var sharePostHandler = withPermShare(func(w http.ResponseWriter, r *http.Request
 
 	return renderJSON(w, r, toShareResponse(s))
 })
+
+// normalizeAllowExtensions canonicalizes the suffix allowlist of a drop-off
+// share: every entry is lower-cased and forced to carry a leading dot, and
+// duplicates are removed. An empty list means "every suffix is allowed". The
+// constraints are rejected on a regular share, where they would be silently
+// ignored and could mislead the creator about what the link does.
+func normalizeAllowExtensions(dropOnly bool, raw []string) ([]string, int, error) {
+	if !dropOnly {
+		if len(raw) > 0 {
+			return nil, http.StatusBadRequest, fmt.Errorf("extension restrictions only apply to drop-off shares")
+		}
+		return nil, 0, nil
+	}
+
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, ext := range raw {
+		ext = strings.TrimSpace(strings.ToLower(ext))
+		if ext == "" {
+			return nil, http.StatusBadRequest, fmt.Errorf("allowed extension must not be empty")
+		}
+		if !strings.HasPrefix(ext, ".") {
+			ext = "." + ext
+		}
+		if strings.ContainsAny(ext, `/\`) {
+			return nil, http.StatusBadRequest, fmt.Errorf("invalid allowed extension %q", ext)
+		}
+		if _, ok := seen[ext]; ok {
+			continue
+		}
+		seen[ext] = struct{}{}
+		out = append(out, ext)
+	}
+	return out, 0, nil
+}
 
 func getSharePasswordHash(body share.CreateBody) (data []byte, statuscode int, err error) {
 	if body.Password == "" {

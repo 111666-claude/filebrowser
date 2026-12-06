@@ -11,6 +11,7 @@ import (
 	"github.com/filebrowser/filebrowser/v2/rules"
 	"github.com/filebrowser/filebrowser/v2/runner"
 	"github.com/filebrowser/filebrowser/v2/settings"
+	"github.com/filebrowser/filebrowser/v2/share"
 	"github.com/filebrowser/filebrowser/v2/storage"
 	"github.com/filebrowser/filebrowser/v2/users"
 )
@@ -31,6 +32,11 @@ type data struct {
 	// original scope — are still matched against the real path instead of the
 	// rebased one. Empty for regular requests.
 	checkerPrefix string
+
+	// dropLink holds the share record for a public drop-off (upload-only)
+	// request. It is set only by the drop-off middleware and stays nil for
+	// every authenticated and regular public-share route.
+	dropLink *share.Link
 }
 
 // Check implements rules.Checker.

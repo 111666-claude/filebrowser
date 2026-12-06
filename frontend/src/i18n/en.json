@@ -308,5 +308,26 @@
     "minutes": "Minutes",
     "seconds": "Seconds",
     "unit": "Time Unit"
+  },
+  "drop": {
+    "title": "Submit files",
+    "hint": "Use this link to upload files into the organizer's folder. You can add new files but you cannot see, change or remove what is already there.",
+    "noListing": "The folder contents are not visible to you",
+    "noOverwrite": "Files with an existing name are refused, not replaced",
+    "maxSize": "Maximum size per file: {size}",
+    "allowedExtensions": "Allowed file types: {exts}",
+    "expires": "This link stops working on {date}",
+    "dragOr": "Drag files here, or",
+    "chooseFiles": "Choose files",
+    "resultDone": "Uploaded",
+    "resultConflict": "A file with this name already exists; it was not replaced",
+    "resultRejected": "Rejected by the link's rules",
+    "resultTooLarge": "File is larger than the allowed size",
+    "resultError": "Upload failed",
+    "option": "Drop-off link (upload only)",
+    "optionHint": "Visitors can upload new files into this folder, but cannot list, read, overwrite or delete anything.",
+    "maxFileSize": "Maximum file size in bytes (0 = no limit)",
+    "allowExtensions": "Allowed extensions, comma separated (empty = all)",
+    "linkCopied": "Drop-off link copied!"
   }
 }

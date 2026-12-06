@@ -93,5 +93,12 @@ func NewHandler(
 	public.PathPrefix("/dl").Handler(monkey(publicDlHandler, "/api/public/dl/")).Methods("GET")
 	public.PathPrefix("/share").Handler(monkey(publicShareHandler, "/api/public/share/")).Methods("GET")
 
+	// Drop-off (upload-only) shares: GET returns the link's constraints for
+	// the upload page, POST creates one new file in the shared directory. No
+	// other method is registered, so listing, reading, overwriting and
+	// deleting are impossible through these routes.
+	public.PathPrefix("/drop").Handler(monkey(publicDropInfoHandler, "/api/public/drop/")).Methods("GET")
+	public.PathPrefix("/drop").Handler(monkey(publicDropUploadHandler, "/api/public/drop/")).Methods("POST")
+
 	return stripPrefix(server.BaseURL, r), nil
 }

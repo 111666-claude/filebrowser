@@ -27,6 +27,18 @@ interface Share {
   userID?: number;
   hasPassword?: boolean;
   username?: string;
+  dropOnly?: boolean;
+  maxFileSize?: number;
+  allowExtensions?: string[];
+}
+
+interface DropInfo {
+  hash: string;
+  name: string;
+  hasPassword: boolean;
+  expire: number;
+  maxFileSize: number;
+  allowExtensions: string[];
 }
 
 interface SearchParams {

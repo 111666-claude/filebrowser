@@ -22,6 +22,10 @@
             <tr v-for="link in links" :key="link.hash">
               <td>
                 <a :href="buildLink(link)" target="_blank">{{ link.path }}</a>
+                <span v-if="link.dropOnly" class="drop__badge">
+                  <i class="material-icons">upload_file</i>
+                  {{ t("drop.option") }}
+                </span>
               </td>
               <td>
                 <template v-if="link.expire !== 0">{{
@@ -70,7 +74,7 @@ import dayjs from "dayjs";
 import Errors from "@/views/Errors.vue";
 import { inject, ref, onMounted } from "vue";
 import { useI18n } from "vue-i18n";
-import { StatusError } from "@/api/utils";
+import { StatusError, createURL } from "@/api/utils";
 import { copy } from "@/utils/clipboard";
 
 const $showError = inject<IToastError>("$showError")!;
@@ -154,6 +158,28 @@ const humanTime = (time: number) => {
 };
 
 const buildLink = (share: Share) => {
+  if (share.dropOnly) {
+    return createURL("drop/" + share.hash, {});
+  }
   return api.getShareURL(share);
 };
 </script>
+
+<style scoped>
+.drop__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  margin-left: 0.5em;
+  padding: 0.1em 0.5em;
+  border-radius: 1em;
+  background: rgba(25, 118, 210, 0.12);
+  font-size: 0.8em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.drop__badge .material-icons {
+  font-size: 1em;
+}
+</style>

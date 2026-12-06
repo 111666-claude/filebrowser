@@ -162,3 +162,83 @@ func signShareTestToken(t *testing.T, id uint, username string, perm users.Permi
 	}
 	return signed
 }
+
+// TestSharePostDropOffValidation covers creation-time rules for drop-off
+// links: only a directory can carry one, constraints are validated and
+// canonicalized, and regular shares keep the field defaulting to off.
+func TestSharePostDropOffValidation(t *testing.T) {
+	root := t.TempDir()
+	userScope := filepath.Join(root, "user")
+	if err := os.MkdirAll(filepath.Join(userScope, "inbox"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userScope, "file.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	key := []byte("test-signing-key")
+	perm := users.Permissions{Share: true, Download: true, Create: true}
+	st := scopedUserStorage(t, userScope, perm, key)
+	signed := signToken(t, perm, key)
+
+	post := func(t *testing.T, target, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, target, strings.NewReader(body))
+		req.Header.Set("X-Auth", signed)
+		rec := httptest.NewRecorder()
+		handle(sharePostHandler, "", st, &settings.Server{Root: root}).ServeHTTP(rec, req)
+		return rec
+	}
+
+	t.Run("drop-off link on a directory is accepted", func(t *testing.T) {
+		rec := post(t, "/inbox", `{"dropOnly":true,"maxFileSize":1024,"allowExtensions":["PDF",".png"]}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d body=%q", rec.Code, rec.Body.String())
+		}
+		var resp shareResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if !resp.DropOnly || resp.MaxFileSize != 1024 {
+			t.Fatalf("unexpected response: %+v", resp)
+		}
+		if got := strings.Join(resp.AllowExtensions, ","); got != ".pdf,.png" {
+			t.Fatalf("extensions not normalized: %q", got)
+		}
+	})
+
+	t.Run("drop-off on a file is rejected", func(t *testing.T) {
+		rec := post(t, "/file.txt", `{"dropOnly":true}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d body=%q", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("negative size is rejected", func(t *testing.T) {
+		rec := post(t, "/inbox", `{"dropOnly":true,"maxFileSize":-1}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("extensions on a regular share are rejected", func(t *testing.T) {
+		rec := post(t, "/inbox", `{"allowExtensions":[".pdf"]}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("regular link defaults to drop-only off", func(t *testing.T) {
+		rec := post(t, "/file.txt", `{}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d body=%q", rec.Code, rec.Body.String())
+		}
+		var resp shareResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.DropOnly {
+			t.Fatalf("new regular share must not be drop-only")
+		}
+	})
+}

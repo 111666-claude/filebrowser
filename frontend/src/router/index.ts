@@ -4,6 +4,7 @@ import Login from "@/views/Login.vue";
 import Layout from "@/views/Layout.vue";
 import Files from "@/views/Files.vue";
 import Share from "@/views/Share.vue";
+import Drop from "@/views/Drop.vue";
 import Users from "@/views/settings/Users.vue";
 import User from "@/views/settings/User.vue";
 import Settings from "@/views/Settings.vue";
@@ -20,6 +21,7 @@ import { login, validateLogin } from "@/utils/auth";
 const titles = {
   Login: "sidebar.login",
   Share: "buttons.share",
+  Drop: "drop.title",
   Files: "files.files",
   Settings: "sidebar.settings",
   ProfileSettings: "settings.profileSettings",
@@ -46,6 +48,18 @@ const routes = [
         path: ":path*",
         name: "Share",
         component: Share,
+      },
+    ],
+  },
+  {
+    // Public, account-free upload page for a drop-off (upload-only) link.
+    path: "/drop",
+    component: Layout,
+    children: [
+      {
+        path: ":path*",
+        name: "Drop",
+        component: Drop,
       },
     ],
   },

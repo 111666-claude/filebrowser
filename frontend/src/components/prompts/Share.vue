@@ -16,7 +16,13 @@
           </tr>
 
           <tr v-for="link in links" :key="link.hash">
-            <td>{{ link.hash }}</td>
+            <td>
+              {{ link.hash }}
+              <span v-if="link.dropOnly" class="drop__badge">
+                <i class="material-icons">upload_file</i>
+                {{ $t("drop.option") }}
+              </span>
+            </td>
             <td>
               <template v-if="link.expire !== 0">{{
                 humanTime(link.expire)
@@ -35,6 +41,7 @@
             </td>
             <td class="small">
               <button
+                v-if="!link.dropOnly"
                 class="action"
                 :aria-label="$t('buttons.copyDownloadLinkToClipboard')"
                 :title="$t('buttons.copyDownloadLinkToClipboard')"
@@ -114,6 +121,33 @@
           v-model.trim="password"
           tabindex="3"
         />
+
+        <template v-if="selectedIsDir">
+          <label class="drop__toggle">
+            <input type="checkbox" v-model="dropOnly" />
+            <span>{{ $t("drop.option") }}</span>
+          </label>
+          <p class="drop__hint">{{ $t("drop.optionHint") }}</p>
+
+          <template v-if="dropOnly">
+            <p>{{ $t("drop.maxFileSize") }}</p>
+            <vue-number-input
+              class="input input--block"
+              controls
+              size="small"
+              :max="9007199254740991"
+              :min="0"
+              v-model="maxFileSize"
+            />
+            <p>{{ $t("drop.allowExtensions") }}</p>
+            <input
+              class="input input--block"
+              type="text"
+              v-model="extensionsInput"
+              :placeholder="'.pdf, .png'"
+            />
+          </template>
+        </template>
       </div>
 
       <div class="card-action">
@@ -145,6 +179,7 @@
 import { mapActions, mapState } from "pinia";
 import { useFileStore } from "@/stores/file";
 import * as api from "@/api/index";
+import { createURL } from "@/api/utils";
 import dayjs from "dayjs";
 import { useLayoutStore } from "@/stores/layout";
 import { copy } from "@/utils/clipboard";
@@ -159,6 +194,9 @@ export default {
       clip: null,
       password: "",
       listing: true,
+      dropOnly: false,
+      maxFileSize: 0,
+      extensionsInput: "",
     };
   },
   inject: ["$showError", "$showSuccess"],
@@ -169,6 +207,13 @@ export default {
       "selectedCount",
       "isListing",
     ]),
+    selectedIsDir() {
+      return (
+        this.isListing &&
+        this.selectedCount === 1 &&
+        this.req.items[this.selected[0]]?.isDir
+      );
+    },
     url() {
       if (!this.isListing) {
         return this.$route.path;
@@ -222,14 +267,29 @@ export default {
       try {
         let res = null;
 
+        const dropOptions = this.dropOnly
+          ? {
+              dropOnly: true,
+              maxFileSize: this.maxFileSize || 0,
+              allowExtensions: this.parseExtensions(this.extensionsInput),
+            }
+          : {};
+
         if (!this.time) {
-          res = await api.share.create(this.url, this.password);
+          res = await api.share.create(
+            this.url,
+            this.password,
+            "",
+            "hours",
+            dropOptions
+          );
         } else {
           res = await api.share.create(
             this.url,
             this.password,
             this.time,
-            this.unit
+            this.unit,
+            dropOptions
           );
         }
 
@@ -239,11 +299,24 @@ export default {
         this.time = 0;
         this.unit = "hours";
         this.password = "";
+        this.dropOnly = false;
+        this.maxFileSize = 0;
+        this.extensionsInput = "";
 
         this.listing = true;
       } catch (e) {
         this.$showError(e);
       }
+    },
+    // Split the comma-separated suffix field into the normalized list the
+    // backend stores: trimmed, lower-cased, each entry carrying its dot. Empty
+    // input means "every suffix is allowed".
+    parseExtensions(input) {
+      return input
+        .split(",")
+        .map((ext) => ext.trim().toLowerCase())
+        .filter(Boolean)
+        .map((ext) => (ext.startsWith(".") ? ext : "." + ext));
     },
     deleteLink: async function (event, link) {
       event.preventDefault();
@@ -262,6 +335,11 @@ export default {
       return dayjs(time * 1000).fromNow();
     },
     buildLink(share) {
+      // A drop-off link opens the account-free upload page rather than the
+      // read/download share page.
+      if (share.dropOnly) {
+        return createURL("drop/" + share.hash, {});
+      }
       return api.share.getShareURL(share);
     },
     buildDownloadLink(share) {
@@ -290,3 +368,36 @@ export default {
   },
 };
 </script>
+
+<style scoped>
+.drop__toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  margin-top: 1em;
+  font-weight: 600;
+}
+
+.drop__hint {
+  font-size: 0.85em;
+  opacity: 0.8;
+  margin: 0.3em 0 0;
+}
+
+.drop__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  margin-left: 0.5em;
+  padding: 0.1em 0.5em;
+  border-radius: 1em;
+  background: rgba(25, 118, 210, 0.12);
+  font-size: 0.8em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.drop__badge .material-icons {
+  font-size: 1em;
+}
+</style>

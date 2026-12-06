@@ -96,7 +96,7 @@ func TestDeleteWithPathPrefixTrailingSlash(t *testing.T) {
 		{Hash: "u1-a", Path: "/a", UserID: 1},
 		{Hash: "u1-a-child", Path: "/a/child.txt", UserID: 1},
 		{Hash: "u1-abc", Path: "/abc", UserID: 1}, // sibling sharing a byte prefix
-		{Hash: "u2-a", Path: "/a", UserID: 2},      // other user, must remain
+		{Hash: "u2-a", Path: "/a", UserID: 2},     // other user, must remain
 	}
 	for _, l := range links {
 		if err := s.Save(l); err != nil {
@@ -131,5 +131,60 @@ func TestDeleteWithPathPrefixNoMatch(t *testing.T) {
 	// must be treated as a no-op rather than surfaced as an error.
 	if err := s.DeleteWithPathPrefix("/a", 1); err != nil {
 		t.Fatalf("DeleteWithPathPrefix on empty store returned error: %v", err)
+	}
+}
+
+// TestLegacyLinkLoadsDropOffDefaults guards the on-disk format: links written
+// before drop-off shares existed carry no drop fields, and loading them must
+// yield the zero-value defaults (regular read/download share, no limits)
+// rather than an error.
+func TestLegacyLinkLoadsDropOffDefaults(t *testing.T) {
+	t.Parallel()
+
+	s := newTestShareBackend(t)
+
+	// Persist a legacy-shaped record through the raw bucket to avoid the new
+	// fields being emitted at all.
+	err := s.db.Set("Link", "legacy", map[string]interface{}{
+		"hash":          "legacy",
+		"path":          "/inbox",
+		"userID":        1,
+		"expire":        0,
+		"password_hash": "",
+		"token":         "",
+	})
+	if err != nil {
+		t.Fatalf("failed to seed legacy record: %v", err)
+	}
+
+	link, err := s.GetByHash("legacy")
+	if err != nil {
+		t.Fatalf("legacy link failed to load: %v", err)
+	}
+	if link.DropOnly {
+		t.Fatalf("legacy link must default to a regular share, got DropOnly=true")
+	}
+	if link.MaxFileSize != 0 || len(link.AllowExtensions) != 0 {
+		t.Fatalf("legacy link must have no upload constraints: %+v", link)
+	}
+
+	// A new-style record round-trips its constraints.
+	modern := &share.Link{
+		Hash:            "modern",
+		Path:            "/inbox",
+		UserID:          1,
+		DropOnly:        true,
+		MaxFileSize:     2048,
+		AllowExtensions: []string{".pdf", ".png"},
+	}
+	if err := s.Save(modern); err != nil {
+		t.Fatalf("failed to save modern link: %v", err)
+	}
+	got, err := s.GetByHash("modern")
+	if err != nil {
+		t.Fatalf("modern link failed to load: %v", err)
+	}
+	if !got.DropOnly || got.MaxFileSize != 2048 || len(got.AllowExtensions) != 2 {
+		t.Fatalf("modern link constraints not persisted: %+v", got)
 	}
 }

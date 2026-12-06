@@ -27,6 +27,13 @@ var withHashFile = func(fn handleFunc) handleFunc {
 			return status, err
 		}
 
+		// A drop-off link is upload-only: listing and download routes must
+		// refuse it even though the hash is valid. Its only public entry point
+		// is the /api/public/drop handler.
+		if link.DropOnly {
+			return http.StatusForbidden, nil
+		}
+
 		user, err := d.store.Users.Get(d.server.Root, d.server.FollowExternalSymlinks, link.UserID)
 		if err != nil {
 			return errToStatus(err), err
