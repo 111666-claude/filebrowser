@@ -23,8 +23,14 @@ func NewHandler(
 	store *storage.Storage,
 	server *settings.Server,
 	assetsFs fs.FS,
+	archiveOpts ...ArchiveOption,
 ) (http.Handler, error) {
 	server.Clean()
+
+	archiveMgr, err := newArchiveManager(store, server, archiveOpts...)
+	if err != nil {
+		return nil, err
+	}
 
 	r := mux.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
@@ -80,6 +86,14 @@ func NewHandler(
 	api.Handle("/settings", monkey(settingsPutHandler, "")).Methods("PUT")
 
 	api.PathPrefix("/raw").Handler(monkey(rawHandler, "/api/raw")).Methods("GET")
+
+	// User-initiated asynchronous archive tasks. The handler performs its own
+	// path dispatch (collection vs. task id/action), so it is mounted with
+	// an empty strip prefix and registered both at the exact collection path
+	// and under the prefix.
+	archiveHandler := monkey(archiveTaskHandler(archiveMgr), "")
+	api.Handle("/archives", archiveHandler).Methods("GET", "POST", "DELETE")
+	api.PathPrefix("/archives/").Handler(archiveHandler).Methods("GET", "POST", "DELETE")
 	api.PathPrefix("/preview/{size}/{path:.*}").
 		Handler(monkey(previewHandler(imgSvc, fileCache, server.EnableThumbnails, server.ResizePreview), "/api/preview")).Methods("GET")
 	api.PathPrefix("/command").Handler(monkey(commandsHandler, "/api/command")).Methods("GET")

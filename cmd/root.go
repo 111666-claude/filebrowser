@@ -237,7 +237,15 @@ user created with the credentials from options "username" and "password".`,
 			panic(err)
 		}
 
-		handler, err := fbhttp.NewHandler(imageService, fileCache, uploadCache, st.Storage, server, assetsFs)
+		// Persist async archive artifacts next to the database so they survive
+		// process restarts and live outside every user's served scope.
+		dbPath, dbErr := filepath.Abs(v.GetString("database"))
+		if dbErr != nil {
+			return dbErr
+		}
+		archiveDir := filepath.Join(filepath.Dir(dbPath), "archive-jobs")
+
+		handler, err := fbhttp.NewHandler(imageService, fileCache, uploadCache, st.Storage, server, assetsFs, fbhttp.WithArchiveDir(archiveDir))
 		if err != nil {
 			return err
 		}
