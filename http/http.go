@@ -7,6 +7,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/spf13/afero"
 
+	"github.com/filebrowser/filebrowser/v2/duplicates"
 	"github.com/filebrowser/filebrowser/v2/files"
 	"github.com/filebrowser/filebrowser/v2/settings"
 	"github.com/filebrowser/filebrowser/v2/storage"
@@ -73,6 +74,13 @@ func NewHandler(
 	api.PathPrefix("/tus").Handler(monkey(tusDeleteHandler(uploadCache), "/api/tus")).Methods("DELETE")
 
 	api.PathPrefix("/usage").Handler(monkey(diskUsage, "/api/usage")).Methods("GET")
+
+	// Bounded duplicate-content scan (preview) and confirmed safe deletion.
+	// The PlanStore keeps preview reports server-side so confirmation re-verifies
+	// the exact snapshots the administrator reviewed.
+	dupPlans := duplicates.NewPlanStore()
+	api.Handle("/duplicates/scan", monkey(duplicatesScanHandler(dupPlans), "")).Methods("POST")
+	api.Handle("/duplicates/confirm", monkey(duplicatesConfirmHandler(dupPlans, fileCache), "")).Methods("POST")
 
 	api.Handle("/shares", monkey(shareListHandler, "")).Methods("GET")
 	api.PathPrefix("/share").Handler(monkey(shareGetsHandler, "/api/share")).Methods("GET")
