@@ -36,6 +36,12 @@ var resourceGetHandler = withUser(func(w http.ResponseWriter, r *http.Request, d
 		return errToStatus(err), err
 	}
 
+	// Expose the same revision token the write handlers emit, so a client can
+	// read it from GET and feed it straight back as the checkout version.
+	if !file.IsDir {
+		w.Header().Set("ETag", fileVersionFromInfo(file.ModTime, file.Size))
+	}
+
 	encoding := r.Header.Get("X-Encoding")
 	if file.IsDir {
 		file.Sorting = d.user.Sorting
@@ -103,6 +109,13 @@ func resourceDeleteHandler(fileCache FileCache) handleFunc {
 			return errToStatus(err), err
 		}
 
+		// Refuse before any side effect — share cleanup, thumbnails, hooks or
+		// the RemoveAll — so a checked-out file (or a directory holding one)
+		// stays intact for everyone but its holder.
+		if status, err := denyIfCheckedOut(d, r.URL.Path, true); status != 0 {
+			return status, err
+		}
+
 		if err = checkDescendants(d, r.URL.Path, ""); err != nil {
 			return errToStatus(err), err
 		}
@@ -124,6 +137,13 @@ func resourceDeleteHandler(fileCache FileCache) handleFunc {
 
 		if err != nil {
 			return errToStatus(err), err
+		}
+
+		// The path no longer names a file, so no lease on it can be honoured.
+		if leaseEnabled(d) {
+			if err := d.store.Leases.Forget(leaseKey(d, r.URL.Path)); err != nil {
+				return http.StatusInternalServerError, err
+			}
 		}
 
 		return http.StatusNoContent, nil
@@ -162,6 +182,12 @@ func resourcePostHandler(fileCache FileCache) handleFunc {
 				return http.StatusForbidden, nil
 			}
 
+			// Overwriting a checked-out file is a write, so it is refused
+			// unless the requester holds the lease.
+			if status, err := denyIfCheckedOut(d, r.URL.Path, false); status != 0 {
+				return status, err
+			}
+
 			err = delThumbs(r.Context(), fileCache, file)
 			if err != nil {
 				return errToStatus(err), err
@@ -176,6 +202,7 @@ func resourcePostHandler(fileCache FileCache) handleFunc {
 
 			etag := fmt.Sprintf(`"%x%x"`, info.ModTime().UnixNano(), info.Size())
 			w.Header().Set("ETag", etag)
+			adoptLeaseVersion(d, r.URL.Path, info)
 			return nil
 		}, "upload", r.URL.Path, "", d.user)
 
@@ -205,6 +232,11 @@ var resourcePutHandler = withUser(func(w http.ResponseWriter, r *http.Request, d
 		return http.StatusNotFound, nil
 	}
 
+	// A plain save is a write to this one file.
+	if status, err := denyIfCheckedOut(d, r.URL.Path, false); status != 0 {
+		return status, err
+	}
+
 	err = d.RunHook(func() error {
 		info, writeErr := writeFile(d.user.Fs, r.URL.Path, r.Body, d.settings.FileMode, d.settings.DirMode)
 		if writeErr != nil {
@@ -213,6 +245,7 @@ var resourcePutHandler = withUser(func(w http.ResponseWriter, r *http.Request, d
 
 		etag := fmt.Sprintf(`"%x%x"`, info.ModTime().UnixNano(), info.Size())
 		w.Header().Set("ETag", etag)
+		adoptLeaseVersion(d, r.URL.Path, info)
 		return nil
 	}, "save", r.URL.Path, "", d.user)
 
@@ -268,11 +301,58 @@ func resourcePatchHandler(fileCache FileCache) handleFunc {
 		}
 
 		err = d.RunHook(func() error {
-			return patchAction(r.Context(), action, src, dst, d, fileCache)
+			return guardedPatchAction(r.Context(), action, src, dst, d, fileCache)
 		}, action, src, dst, d.user)
 
 		return errToStatus(err), err
 	})
+}
+
+// guardedPatchAction applies a copy, rename or move while honouring editing
+// leases. Copying out of — or into — a file someone has checked out is a read
+// or a new write, so it stays allowed; moving or overwriting touches the
+// checked-out path itself and is confined to its holder. For a rename the whole
+// check-and-move runs under the lease store's lock, so a concurrent acquire
+// cannot slip a lease in between the check and the filesystem operation.
+func guardedPatchAction(ctx context.Context, action, src, dst string, d *data, fileCache FileCache) error {
+	if !leaseEnabled(d) {
+		return patchAction(ctx, action, src, dst, d, fileCache)
+	}
+
+	// Every non-copy action — rename and, had it existed, any other move — is
+	// checked and applied under the lease store's lock. A same-file rename and
+	// a copy both leave the checked-out file in place, so they carry no lease
+	// constraint; the MoveLeases pre-check would reject a same-file rename
+	// against the holder's own lease, hence the identity check.
+	srcInfo, _ := d.user.Fs.Stat(src)
+	dstInfo, _ := d.user.Fs.Stat(dst)
+	sameFile := srcInfo != nil && dstInfo != nil && os.SameFile(srcInfo, dstInfo)
+
+	if action == "copy" {
+		// A copy overwrites dst when one already exists, so copying over
+		// someone else's checked-out file is still a write to it.
+		if exists, err := afero.Exists(d.user.Fs, dst); err != nil {
+			return err
+		} else if exists {
+			if status, err := denyIfCheckedOut(d, dst, false); status != 0 {
+				return err
+			}
+		}
+		return patchAction(ctx, action, src, dst, d, fileCache)
+	}
+
+	if sameFile {
+		return patchAction(ctx, action, src, dst, d, fileCache)
+	}
+
+	return d.store.Leases.MoveLeases(
+		leaseKey(d, src),
+		leaseKey(d, dst),
+		d.user.ID,
+		func() error {
+			return patchAction(ctx, action, src, dst, d, fileCache)
+		},
+	)
 }
 
 // checkDescendants reports an error if the rules deny any path inside the src

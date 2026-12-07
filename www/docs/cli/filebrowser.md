@@ -62,6 +62,7 @@ filebrowser [flags]
       --disableThumbnails              disable image thumbnails
       --disableTypeDetectionByHeader   disables type detection by reading file headers
       --followExternalSymlinks         follow symlinks whose target is outside the user scope (unsafe)
+      --enableFileCheckout             allow users to take short-lived exclusive editing leases on files
   -h, --help                           help for filebrowser
       --imageProcessors int            image processors count (default 4)
   -k, --key string                     tls key

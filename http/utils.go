@@ -86,6 +86,14 @@ func errToStatus(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, libErrors.ErrPermissionDenied):
 		return http.StatusForbidden
+	case errors.Is(err, libErrors.ErrLocked):
+		return http.StatusLocked
+	case errors.Is(err, libErrors.ErrLeaseHolderMismatch):
+		return http.StatusForbidden
+	case errors.Is(err, libErrors.ErrLeaseVersionMismatch):
+		return http.StatusPreconditionFailed
+	case errors.Is(err, libErrors.ErrLeaseFileMissing):
+		return http.StatusPreconditionFailed
 	case errors.Is(err, libErrors.ErrInvalidRequestParams):
 		return http.StatusBadRequest
 	case errors.Is(err, libErrors.ErrRootUserDeletion):

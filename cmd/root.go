@@ -113,6 +113,7 @@ func addServerFlags(flags *pflag.FlagSet) {
 	flags.Bool("disableTypeDetectionByHeader", false, "disables type detection by reading file headers")
 	flags.Bool("disableImageResolutionCalc", false, "disables image resolution calculation by reading image files")
 	flags.Bool("followExternalSymlinks", false, "follow symlinks whose target is outside the user scope (unsafe)")
+	flags.Bool("enableFileCheckout", false, "allow users to take short-lived exclusive editing leases on files")
 }
 
 var rootCmd = &cobra.Command{
@@ -364,6 +365,10 @@ func getServerSettings(v *viper.Viper, st *storage.Storage) (*settings.Server, e
 		server.FollowExternalSymlinks = v.GetBool("followExternalSymlinks")
 	}
 
+	if v.IsSet("enableFileCheckout") {
+		server.EnableFileCheckout = v.GetBool("enableFileCheckout")
+	}
+
 	if isAddrSet && isSocketSet {
 		return nil, errors.New("--socket flag cannot be used with --address, --port, --key nor --cert")
 	}
@@ -490,6 +495,7 @@ func quickSetup(v *viper.Viper, s *storage.Storage) error {
 		TypeDetectionByHeader:  !v.GetBool("disableTypeDetectionByHeader"),
 		ImageResolutionCal:     !v.GetBool("disableImageResolutionCalc"),
 		FollowExternalSymlinks: v.GetBool("followExternalSymlinks"),
+		EnableFileCheckout:     v.GetBool("enableFileCheckout"),
 	}
 
 	err = s.Settings.SaveServer(ser)

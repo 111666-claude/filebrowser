@@ -100,6 +100,11 @@ func tusPostHandler(cache UploadCache) handleFunc {
 				return http.StatusForbidden, nil
 			}
 
+			// An upload that overwrites a checked-out file is a write to it.
+			if status, err := denyIfCheckedOut(d, r.URL.Path, false); status != 0 {
+				return status, err
+			}
+
 			fileFlags |= os.O_TRUNC
 		}
 
@@ -218,6 +223,11 @@ func tusPatchUpload(w http.ResponseWriter, r *http.Request, d *data, cache Uploa
 		return errToStatus(err), err
 	}
 
+	// A chunk of a checked-out file is a write to it.
+	if status, err := denyIfCheckedOut(d, r.URL.Path, false); status != 0 {
+		return status, err
+	}
+
 	uploadLength, err := cache.GetLength(file.RealPath())
 	if err != nil {
 		return http.StatusNotFound, err
@@ -316,12 +326,22 @@ func tusDeleteHandler(cache UploadCache) handleFunc {
 			return http.StatusNotFound, err
 		}
 
+		// Deleting the partially uploaded file is a delete like any other.
+		if status, err := denyIfCheckedOut(d, r.URL.Path, true); status != 0 {
+			return status, err
+		}
+
 		err = d.user.Fs.RemoveAll(r.URL.Path)
 		if err != nil {
 			return errToStatus(err), err
 		}
 
 		cache.Complete(file.RealPath())
+		if leaseEnabled(d) {
+			if err := d.store.Leases.Forget(leaseKey(d, r.URL.Path)); err != nil {
+				return http.StatusInternalServerError, err
+			}
+		}
 
 		return http.StatusNoContent, nil
 	})

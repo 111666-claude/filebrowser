@@ -63,6 +63,9 @@ type Server struct {
 	AuthHook               string `json:"authHook"`
 	TokenExpirationTime    string `json:"tokenExpirationTime"`
 	FollowExternalSymlinks bool   `json:"followExternalSymlinks"`
+	// EnableFileCheckout turns on optional, short-lived editing leases. When it
+	// is off (the default) writes are governed exactly as before.
+	EnableFileCheckout bool `json:"enableFileCheckout"`
 
 	// CaseInsensitiveFs is detected from Root at startup rather than
 	// configured, and tells the rule checker to match paths case-insensitively.

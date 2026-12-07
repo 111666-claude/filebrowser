@@ -24,6 +24,10 @@ var (
 	ErrRootUserDeletion         = errors.New("the sole admin can't be deleted")
 	ErrCurrentPasswordIncorrect = errors.New("the current password is incorrect")
 	ErrShareRequiresDownload    = errors.New("permission to share requires permission to download")
+	ErrLocked                   = errors.New("the resource is checked out by another user")
+	ErrLeaseHolderMismatch      = errors.New("the file is checked out by a different user")
+	ErrLeaseVersionMismatch     = errors.New("the file has a different checked-out version")
+	ErrLeaseFileMissing         = errors.New("the file changed before the checkout could be taken")
 )
 
 type ErrShortPassword struct {

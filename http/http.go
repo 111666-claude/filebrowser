@@ -61,6 +61,12 @@ func NewHandler(
 	users.Handle("/{id:[0-9]+}", monkey(userDeleteHandler, "")).Methods("DELETE")
 
 	api.PathPrefix("/resources/recursive").Handler(monkey(resourceGetRecursiveHandler, "/api/resources/recursive")).Methods("GET")
+	// Checkout lives on its own API prefix rather than under /resources so a
+	// user file actually named "checkout" can never collide with it.
+	api.PathPrefix("/checkout").Handler(monkey(resourceCheckoutHandler, "/api/checkout")).Methods("POST")
+	api.PathPrefix("/checkout").Handler(monkey(resourceCheckoutRenewHandler, "/api/checkout")).Methods("PUT")
+	api.PathPrefix("/checkout").Handler(monkey(resourceCheckoutReleaseHandler, "/api/checkout")).Methods("DELETE")
+	api.PathPrefix("/checkout").Handler(monkey(resourceCheckoutStatusHandler, "/api/checkout")).Methods("GET")
 	api.PathPrefix("/resources").Handler(monkey(resourceGetHandler, "/api/resources")).Methods("GET")
 	api.PathPrefix("/resources").Handler(monkey(resourceDeleteHandler(fileCache), "/api/resources")).Methods("DELETE")
 	api.PathPrefix("/resources").Handler(monkey(resourcePostHandler(fileCache), "/api/resources")).Methods("POST")

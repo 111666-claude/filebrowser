@@ -37,6 +37,7 @@ filebrowser config set [flags]
       --disablePreviewResize             disable resize of image previews
       --disableThumbnails                disable image thumbnails
       --disableTypeDetectionByHeader     disables type detection by reading file headers
+      --enableFileCheckout                allow users to take short-lived exclusive editing leases on files
       --fileMode string                  mode bits that new files are created with (default "0o640")
       --followExternalSymlinks           follow symlinks whose target is outside the user scope (unsafe)
   -h, --help                             help for set
