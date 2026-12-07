@@ -69,6 +69,10 @@ func handle(fn handleFunc, prefix string, store *storage.Storage, server *settin
 			w.Header().Set(k, v)
 		}
 
+		// Assign (or reuse) a request id before any handler runs so audit
+		// entries, response headers and server logs share one correlation id.
+		r = withRequestID(w, r)
+
 		settings, err := store.Settings.Get()
 		if err != nil {
 			log.Fatalf("ERROR: couldn't get settings: %v\n", err)

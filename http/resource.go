@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/filebrowser/filebrowser/v2/audit"
 	fberrors "github.com/filebrowser/filebrowser/v2/errors"
 	"github.com/filebrowser/filebrowser/v2/files"
 	"github.com/filebrowser/filebrowser/v2/fileutils"
@@ -108,6 +109,11 @@ func resourceDeleteHandler(fileCache FileCache) handleFunc {
 			log.Printf("WARNING: Error(s) occurred while deleting associated shares with file: %s", err)
 		}
 
+		// Count the real tree size before removal so the audit record for
+		// this one request reports the actual number of affected nodes
+		// (including the target itself and every recursive entry).
+		affected := countTreeEntries(d.user.Fs, r.URL.Path)
+
 		// delete thumbnails
 		err = delThumbs(r.Context(), fileCache, file)
 		if err != nil {
@@ -121,6 +127,8 @@ func resourceDeleteHandler(fileCache FileCache) handleFunc {
 		if err != nil {
 			return errToStatus(err), err
 		}
+
+		d.recordAudit(r, audit.ActionDelete, r.URL.Path, "", affected)
 
 		return http.StatusNoContent, nil
 	})
@@ -259,9 +267,27 @@ func resourcePatchHandler(fileCache FileCache) handleFunc {
 			}
 		}
 
+		// For a move/rename the source may be a directory tree; count its
+		// real size before the move so the single audit entry for this
+		// request carries the actual affected number of nodes.
+		affected := 0
+		if action == "rename" {
+			affected = countTreeEntries(d.user.Fs, src)
+		}
+
 		err = d.RunHook(func() error {
 			return patchAction(r.Context(), action, src, dst, d, fileCache)
 		}, action, src, dst, d.user)
+
+		if err != nil {
+			return errToStatus(err), err
+		}
+
+		if action == "rename" {
+			// dst may have been extended with a version suffix above, so the
+			// recorded destination is the final one actually moved to.
+			d.recordAudit(r, audit.ActionMove, src, dst, affected)
+		}
 
 		return errToStatus(err), err
 	})

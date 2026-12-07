@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/filebrowser/filebrowser/v2/audit"
 	fberrors "github.com/filebrowser/filebrowser/v2/errors"
 	"github.com/filebrowser/filebrowser/v2/share"
 	"github.com/filebrowser/filebrowser/v2/users"
@@ -152,7 +153,16 @@ var shareDeleteHandler = withPermShare(func(_ http.ResponseWriter, r *http.Reque
 	}
 
 	err = d.store.Share.Delete(hash)
-	return errToStatus(err), err
+	if err != nil {
+		return errToStatus(err), err
+	}
+
+	// Record the revoked share's resource path (not its hash/password/token,
+	// which are share capabilities/secrets) so the audit trail can answer
+	// "who revoked a share of which path, when, in which request".
+	d.recordAudit(r, audit.ActionShareRevoke, link.Path, "", 1)
+
+	return http.StatusNoContent, nil
 })
 
 var sharePostHandler = withPermShare(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {

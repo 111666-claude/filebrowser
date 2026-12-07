@@ -6,6 +6,7 @@ import (
 
 	"github.com/gorilla/mux"
 
+	"github.com/filebrowser/filebrowser/v2/audit"
 	"github.com/filebrowser/filebrowser/v2/settings"
 	"github.com/filebrowser/filebrowser/v2/storage"
 )
@@ -25,6 +26,13 @@ func NewHandler(
 	assetsFs fs.FS,
 ) (http.Handler, error) {
 	server.Clean()
+
+	// The audit log is an in-memory bounded ring; wire one shared instance
+	// into the storage so every handler and the query endpoint see the same
+	// entries. handle() also lazily creates one for direct handler tests.
+	if store.Audit == nil {
+		store.Audit = audit.NewStore(audit.DefaultCapacity)
+	}
 
 	r := mux.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
@@ -70,6 +78,10 @@ func NewHandler(
 	api.PathPrefix("/tus").Handler(monkey(tusDeleteHandler(uploadCache), "/api/tus")).Methods("DELETE")
 
 	api.PathPrefix("/usage").Handler(monkey(diskUsage, "/api/usage")).Methods("GET")
+
+	// Bounded operation audit query. Admins see every operator; ordinary
+	// users are scoped to their own entries inside the handler.
+	api.Handle("/audit", monkey(auditGetHandler, "")).Methods("GET")
 
 	api.Handle("/shares", monkey(shareListHandler, "")).Methods("GET")
 	api.PathPrefix("/share").Handler(monkey(shareGetsHandler, "/api/share")).Methods("GET")
