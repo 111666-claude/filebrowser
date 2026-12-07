@@ -1,4 +1,13 @@
 {
+  "shareSearch": {
+    "placeholder": "在该分享目录内搜索…",
+    "search": "搜索分享目录",
+    "resultsCount": "共 {count} 条结果",
+    "truncated": "仅显示前 {limit} 条匹配，请缩小搜索范围。",
+    "noResults": "该分享中没有匹配的文件。",
+    "symlink": "软链",
+    "failed": "搜索失败，请重试。"
+  },
   "buttons": {
     "cancel": "取消",
     "clear": "清空",

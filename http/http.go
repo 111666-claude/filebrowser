@@ -87,6 +87,13 @@ func NewHandler(
 	api.PathPrefix("/subtitle").Handler(monkey(subtitleHandler, "/api/subtitle")).Methods("GET")
 
 	public := api.PathPrefix("/public").Subrouter()
+	// Directory-share subtree search. The nested /share/{hash}/search route
+	// must be registered before the catch-all /share prefix route below so
+	// gorilla/mux matches it first. Both share the hardened handler.
+	public.PathPrefix("/share-search").
+		Handler(monkey(publicShareSearchHandler, "/api/public/share-search/")).Methods("GET")
+	public.Handle("/share/{hash}/search",
+		monkey(publicShareSearchHandler, "/api/public/share/")).Methods("GET")
 	public.PathPrefix("/dl").Handler(monkey(publicDlHandler, "/api/public/dl/")).Methods("GET")
 	public.PathPrefix("/share").Handler(monkey(publicShareHandler, "/api/public/share/")).Methods("GET")
 

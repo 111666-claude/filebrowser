@@ -75,6 +75,13 @@
     </div>
     <div v-else-if="req !== null">
       <div class="share">
+        <ShareSearch
+          v-if="req.isDir"
+          :hash="hash"
+          :password="password"
+          :token="token"
+          @failure="onShareSearchFailure"
+        />
         <div
           class="share__box share__box__info"
           style="
@@ -312,6 +319,7 @@ import Breadcrumbs from "@/components/Breadcrumbs.vue";
 import Errors from "@/views/Errors.vue";
 import QrcodeVue from "qrcode.vue";
 import Item from "@/components/files/ListingItem.vue";
+import ShareSearch from "@/components/ShareSearch.vue";
 import { useFileStore } from "@/stores/file";
 import { useLayoutStore } from "@/stores/layout";
 import { computed, inject, onMounted, onBeforeUnmount, ref, watch } from "vue";
@@ -436,6 +444,18 @@ const keyEvent = (event: KeyboardEvent) => {
       fileStore.selected = [];
     }
   }
+};
+
+// A share-search request discovered that the link's password is no longer
+// accepted (401) or the share was revoked / its root moved (404). Surface the
+// same password wall / error page as the initial share load so stale search
+// results can never keep being used.
+const onShareSearchFailure = (err: StatusError) => {
+  if (err.is_canceled) {
+    return;
+  }
+  layoutStore.loading = false;
+  error.value = err;
 };
 
 const toggleMultipleSelection = () => {

@@ -1,4 +1,13 @@
 {
+  "shareSearch": {
+    "placeholder": "Search within this shared folder...",
+    "search": "Search shared folder",
+    "resultsCount": "{count} result(s)",
+    "truncated": "Only the first {limit} matches are shown. Narrow your query.",
+    "noResults": "No matching files in this share.",
+    "symlink": "link",
+    "failed": "Search failed. Please try again."
+  },
   "buttons": {
     "cancel": "Cancel",
     "clear": "Clear",

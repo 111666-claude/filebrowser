@@ -43,35 +43,48 @@ func Search(ctx context.Context,
 			return nil
 		}
 
-		if len(search.Conditions) > 0 {
-			match := false
-
-			for _, t := range search.Conditions {
-				if t(fPath) {
-					match = true
-					break
-				}
-			}
-
-			if !match {
-				return nil
-			}
-		}
-
-		if len(search.Terms) > 0 {
-			for _, term := range search.Terms {
-				_, fileName := path.Split(fPath)
-				if !search.CaseSensitive {
-					fileName = strings.ToLower(fileName)
-					term = strings.ToLower(term)
-				}
-				if strings.Contains(fileName, term) {
-					return found(relativePath, f)
-				}
-			}
+		if !search.matches(fPath) {
 			return nil
 		}
 
 		return found(relativePath, f)
 	})
+}
+
+// matches reports whether fPath (a "/"-rooted, slash-separated path)
+// satisfies the parsed search options: type/extension conditions first,
+// then the name terms. With no conditions and no terms every path matches.
+func (o *searchOptions) matches(fPath string) bool {
+	if len(o.Conditions) > 0 {
+		match := false
+
+		for _, t := range o.Conditions {
+			if t(fPath) {
+				match = true
+				break
+			}
+		}
+
+		if !match {
+			return false
+		}
+	}
+
+	if len(o.Terms) > 0 {
+		_, fileName := path.Split(fPath)
+		if !o.CaseSensitive {
+			fileName = strings.ToLower(fileName)
+		}
+		for _, term := range o.Terms {
+			if !o.CaseSensitive {
+				term = strings.ToLower(term)
+			}
+			if strings.Contains(fileName, term) {
+				return true
+			}
+		}
+		return false
+	}
+
+	return true
 }
