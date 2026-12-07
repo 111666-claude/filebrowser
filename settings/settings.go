@@ -21,23 +21,31 @@ type AuthMethod string
 
 // Settings contain the main settings of the application.
 type Settings struct {
-	Key                   []byte              `json:"key"`
-	Signup                bool                `json:"signup"`
-	HideLoginButton       bool                `json:"hideLoginButton"`
-	CreateUserDir         bool                `json:"createUserDir"`
-	UserHomeBasePath      string              `json:"userHomeBasePath"`
-	Defaults              UserDefaults        `json:"defaults"`
-	AuthMethod            AuthMethod          `json:"authMethod"`
-	LogoutPage            string              `json:"logoutPage"`
-	Branding              Branding            `json:"branding"`
-	Tus                   Tus                 `json:"tus"`
-	Commands              map[string][]string `json:"commands"`
-	Shell                 []string            `json:"shell"`
-	Rules                 []rules.Rule        `json:"rules"`
-	MinimumPasswordLength uint                `json:"minimumPasswordLength"`
-	FileMode              fs.FileMode         `json:"fileMode"`
-	DirMode               fs.FileMode         `json:"dirMode"`
-	HideDotfiles          bool                `json:"hideDotfiles"`
+	Key              []byte              `json:"key"`
+	Signup           bool                `json:"signup"`
+	HideLoginButton  bool                `json:"hideLoginButton"`
+	CreateUserDir    bool                `json:"createUserDir"`
+	UserHomeBasePath string              `json:"userHomeBasePath"`
+	Defaults         UserDefaults        `json:"defaults"`
+	AuthMethod       AuthMethod          `json:"authMethod"`
+	LogoutPage       string              `json:"logoutPage"`
+	Branding         Branding            `json:"branding"`
+	Tus              Tus                 `json:"tus"`
+	Commands         map[string][]string `json:"commands"`
+	Shell            []string            `json:"shell"`
+	Rules            []rules.Rule        `json:"rules"`
+	// RulesVersion is the monotonically increasing revision of Rules. It is the
+	// optimistic-concurrency token for the draft-preview/publish flow: a preview
+	// is bound to the version it was built from, and publish rejects a draft
+	// whose base version no longer matches. Zero means a legacy configuration
+	// that has never been versioned; the first publish commits version 1.
+	RulesVersion int64 `json:"rulesVersion"`
+	// RulesPublishedAt is the Unix timestamp of the last versioned rules publish.
+	RulesPublishedAt      int64       `json:"rulesPublishedAt"`
+	MinimumPasswordLength uint        `json:"minimumPasswordLength"`
+	FileMode              fs.FileMode `json:"fileMode"`
+	DirMode               fs.FileMode `json:"dirMode"`
+	HideDotfiles          bool        `json:"hideDotfiles"`
 }
 
 // GetRules implements rules.Provider.

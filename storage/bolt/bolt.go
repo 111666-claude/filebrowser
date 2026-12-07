@@ -4,6 +4,7 @@ import (
 	"github.com/asdine/storm/v3"
 
 	"github.com/filebrowser/filebrowser/v2/auth"
+	"github.com/filebrowser/filebrowser/v2/rulepolicy"
 	"github.com/filebrowser/filebrowser/v2/settings"
 	"github.com/filebrowser/filebrowser/v2/share"
 	"github.com/filebrowser/filebrowser/v2/storage"
@@ -17,15 +18,20 @@ func NewStorage(db *storm.DB) (*storage.Storage, error) {
 	settingsStore := settings.NewStorage(settingsBackend{db: db})
 	authStore := auth.NewStorage(authBackend{db: db}, userStore)
 
+	ruleDrafts := rulepolicy.NewDraftStore()
+	rulePublisher := rulepolicy.NewPublisher(settingsStore, ruleDrafts)
+
 	err := save(db, "version", 2)
 	if err != nil {
 		return nil, err
 	}
 
 	return &storage.Storage{
-		Auth:     authStore,
-		Users:    userStore,
-		Share:    shareStore,
-		Settings: settingsStore,
+		Auth:          authStore,
+		Users:         userStore,
+		Share:         shareStore,
+		Settings:      settingsStore,
+		RuleDrafts:    ruleDrafts,
+		RulePublisher: rulePublisher,
 	}, nil
 }

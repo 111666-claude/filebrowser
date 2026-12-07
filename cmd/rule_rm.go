@@ -60,6 +60,7 @@ including 'index_end'.`,
 
 		global := func(s *settings.Settings) error {
 			s.Rules = append(s.Rules[:i], s.Rules[f+1:]...)
+			bumpGlobalRulesVersion(s)
 			return st.Settings.Save(s)
 		}
 

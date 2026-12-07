@@ -58,6 +58,7 @@ var rulesAddCmd = &cobra.Command{
 
 		global := func(s *settings.Settings) error {
 			s.Rules = append(s.Rules, rule)
+			bumpGlobalRulesVersion(s)
 			return st.Settings.Save(s)
 		}
 

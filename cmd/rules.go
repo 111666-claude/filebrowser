@@ -2,15 +2,27 @@ package cmd
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/filebrowser/filebrowser/v2/rulepolicy"
 	"github.com/filebrowser/filebrowser/v2/rules"
 	"github.com/filebrowser/filebrowser/v2/settings"
 	"github.com/filebrowser/filebrowser/v2/storage"
 	"github.com/filebrowser/filebrowser/v2/users"
 )
+
+// bumpGlobalRulesVersion advances the optimistic-concurrency revision after a
+// CLI mutation of the global rule set. Without it a preview built from the
+// pre-CLI version could be published over the CLI change because the version
+// check would still match. The web draft/publish flow bumps the version itself
+// inside its atomic commit.
+func bumpGlobalRulesVersion(s *settings.Settings) {
+	s.RulesVersion = rulepolicy.NextVersion(s.RulesVersion)
+	s.RulesPublishedAt = time.Now().Unix()
+}
 
 func init() {
 	rootCmd.AddCommand(rulesCmd)

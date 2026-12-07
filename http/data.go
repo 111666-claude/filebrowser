@@ -8,6 +8,7 @@ import (
 
 	"github.com/tomasen/realip"
 
+	"github.com/filebrowser/filebrowser/v2/rulepolicy"
 	"github.com/filebrowser/filebrowser/v2/rules"
 	"github.com/filebrowser/filebrowser/v2/runner"
 	"github.com/filebrowser/filebrowser/v2/settings"
@@ -25,12 +26,37 @@ type data struct {
 	user     *users.User
 	raw      interface{}
 
+	// rulePolicy coordinates rule preview drafts and versioned publishes. It is
+	// shared per storage (and hence across the separately wrapped route
+	// handlers) and lazily created for storages built without bolt.NewStorage.
+	rulePolicy *rulepolicy.Publisher
+
 	// checkerPrefix is prepended to every path before evaluating rules. It is
 	// set when the user's filesystem has been rebased onto a subdirectory (as
 	// done for public shares), so that rules — which are relative to the user's
 	// original scope — are still matched against the real path instead of the
 	// rebased one. Empty for regular requests.
 	checkerPrefix string
+}
+
+// RulePolicy returns the shared rule preview/publish coordinator, creating and
+// attaching one to the store when the backend constructor did not.
+func (d *data) RulePolicy() *rulepolicy.Publisher {
+	if d.rulePolicy != nil {
+		return d.rulePolicy
+	}
+	if d.store.RulePublisher != nil {
+		d.rulePolicy = d.store.RulePublisher
+		return d.rulePolicy
+	}
+	drafts := d.store.RuleDrafts
+	if drafts == nil {
+		drafts = rulepolicy.NewDraftStore()
+		d.store.RuleDrafts = drafts
+	}
+	d.rulePolicy = rulepolicy.NewPublisher(d.store.Settings, drafts)
+	d.store.RulePublisher = d.rulePolicy
+	return d.rulePolicy
 }
 
 // Check implements rules.Checker.
@@ -45,23 +71,13 @@ func (d *data) Check(path string) bool {
 // CheckRules reports whether the global and user rules allow path. Unlike
 // Check, it ignores HideDotfiles: hiding dotfiles is a display preference, so
 // it must not stop a user from operating on a tree that contains one.
+//
+// The decision is delegated to rulepolicy.Allowed so the live enforcement path
+// and the preview diff table evaluate rule ordering and last-match-wins in the
+// same implementation.
 func (d *data) CheckRules(path string) bool {
 	path = d.rulePath(path)
-
-	allow := true
-	for _, rule := range d.settings.Rules {
-		if rule.Matches(path, d.server.CaseInsensitiveFs) {
-			allow = rule.Allow
-		}
-	}
-
-	for _, rule := range d.user.Rules {
-		if rule.Matches(path, d.server.CaseInsensitiveFs) {
-			allow = rule.Allow
-		}
-	}
-
-	return allow
+	return rulepolicy.Allowed(d.settings.Rules, d.user.Rules, path, d.server.CaseInsensitiveFs)
 }
 
 // rulePath canonicalizes path into the form the rules are written in.
