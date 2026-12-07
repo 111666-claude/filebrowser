@@ -25,6 +25,14 @@
             show="rename"
           />
           <action
+            v-if="headerButtons.batchRename"
+            id="batch-rename-button"
+            icon="drive_file_rename_outline"
+            :label="t('buttons.batchRename')"
+            show="batch-rename"
+            :counter="fileStore.selectedCount"
+          />
+          <action
             v-if="headerButtons.copy"
             id="copy-button"
             icon="content_copy"
@@ -102,6 +110,12 @@
         icon="mode_edit"
         :label="t('buttons.rename')"
         show="rename"
+      />
+      <action
+        v-if="headerButtons.batchRename"
+        icon="drive_file_rename_outline"
+        :label="t('buttons.batchRename')"
+        show="batch-rename"
       />
       <action
         v-if="headerButtons.copy"
@@ -273,6 +287,12 @@
             icon="mode_edit"
             :label="t('buttons.rename')"
             show="rename"
+          />
+          <action
+            v-if="headerButtons.batchRename"
+            icon="drive_file_rename_outline"
+            :label="t('buttons.batchRename')"
+            show="batch-rename"
           />
           <action
             v-if="headerButtons.copy"
@@ -475,12 +495,25 @@ const viewIcon = computed(() => {
 });
 
 const headerButtons = computed(() => {
+  const selectedAreFiles =
+    fileStore.req !== null &&
+    fileStore.selected.length > 0 &&
+    fileStore.selected.every(
+      (i) =>
+        fileStore.req?.items[i] !== undefined && !fileStore.req.items[i].isDir
+    );
+
   return {
     upload: authStore.user?.perm.create,
     download: authStore.user?.perm.download,
     shell: authStore.user?.perm.execute && enableExec,
     delete: fileStore.selectedCount > 0 && authStore.user?.perm.delete,
     rename: fileStore.selectedCount === 1 && authStore.user?.perm.rename,
+    // Batch rename is limited to ordinary files in the current directory.
+    batchRename:
+      fileStore.selectedCount >= 2 &&
+      selectedAreFiles &&
+      authStore.user?.perm.rename,
     share:
       fileStore.selectedCount === 1 &&
       authStore.user?.perm.share &&

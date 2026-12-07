@@ -5,5 +5,6 @@ import * as settings from "./settings";
 import * as pub from "./pub";
 import search from "./search";
 import commands from "./commands";
+import * as batchRename from "./batchRename";
 
-export { files, share, users, settings, pub, commands, search };
+export { files, share, users, settings, pub, commands, search, batchRename };

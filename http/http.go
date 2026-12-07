@@ -60,6 +60,12 @@ func NewHandler(
 	users.Handle("/{id:[0-9]+}", monkey(userGetHandler, "")).Methods("GET")
 	users.Handle("/{id:[0-9]+}", monkey(userDeleteHandler, "")).Methods("DELETE")
 
+	// Batch rename preview/commit for ordinary files within one directory.
+	// Registered as exact routes before the /resources prefix routes so the
+	// generic resource POST/PATCH handlers never claim these paths.
+	api.Handle("/resources/batch-rename/preview", monkey(batchRenamePreviewHandler(), "")).Methods("POST")
+	api.Handle("/resources/batch-rename/commit", monkey(batchRenameCommitHandler(fileCache), "")).Methods("POST")
+
 	api.PathPrefix("/resources/recursive").Handler(monkey(resourceGetRecursiveHandler, "/api/resources/recursive")).Methods("GET")
 	api.PathPrefix("/resources").Handler(monkey(resourceGetHandler, "/api/resources")).Methods("GET")
 	api.PathPrefix("/resources").Handler(monkey(resourceDeleteHandler(fileCache), "/api/resources")).Methods("DELETE")
