@@ -43,18 +43,25 @@ func (d *data) Check(path string) bool {
 		path = gopath.Join(d.checkerPrefix, path)
 	}
 
-	if d.user.HideDotfiles && rules.MatchHidden(path) {
+	return checkRules(d.settings, d.user, path)
+}
+
+// checkRules evaluates the global and the given user's rules against path,
+// exactly as Check does for the requesting user. It is used to re-validate a
+// delegator's standing over a delegated directory at request time.
+func checkRules(settings *settings.Settings, user *users.User, path string) bool {
+	if user.HideDotfiles && rules.MatchHidden(path) {
 		return false
 	}
 
 	allow := true
-	for _, rule := range d.settings.Rules {
+	for _, rule := range settings.Rules {
 		if rule.Matches(path) {
 			allow = rule.Allow
 		}
 	}
 
-	for _, rule := range d.user.Rules {
+	for _, rule := range user.Rules {
 		if rule.Matches(path) {
 			allow = rule.Allow
 		}

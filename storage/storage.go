@@ -2,6 +2,7 @@ package storage
 
 import (
 	"github.com/filebrowser/filebrowser/v2/auth"
+	"github.com/filebrowser/filebrowser/v2/delegate"
 	"github.com/filebrowser/filebrowser/v2/settings"
 	"github.com/filebrowser/filebrowser/v2/share"
 	"github.com/filebrowser/filebrowser/v2/users"
@@ -12,6 +13,7 @@ import (
 type Storage struct {
 	Users    users.Store
 	Share    *share.Storage
+	Delegate *delegate.Storage
 	Auth     *auth.Storage
 	Settings *settings.Storage
 }

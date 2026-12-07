@@ -86,37 +86,65 @@ func (s *ScopedFs) guard(name string) error {
 // links — stays within the scoped root. It exists to stop a symlink that lives
 // lexically inside the scope but points outside it from being followed for
 // reads, writes, or shares.
-//
-// Paths that do not exist yet (e.g. a brand-new file being created) are
-// validated against their nearest existing ancestor, so legitimate new files
-// are always allowed. A dangling symlink — a link whose target does not exist
-// yet — is the exception: it is followed to where it points and validated
-// there, so a write cannot dereference the link to create a file outside the
-// scope.
 func (s *ScopedFs) within(p string) (bool, error) {
 	root, err := filepath.EvalSymlinks(afero.FullBaseFsPath(s.base, "/"))
 	if err != nil {
 		return false, err
 	}
 
-	target := afero.FullBaseFsPath(s.base, p)
+	resolved, err := resolveOnDisk(afero.FullBaseFsPath(s.base, p))
+	if err != nil {
+		return false, err
+	}
+
+	return pathWithin(root, resolved), nil
+}
+
+// ResolveWithin reports whether name — a path inside the user filesystem fs —
+// resolves on disk to a location within root (also a path inside fs). Every
+// existing component of both paths is resolved through symlinks, so neither a
+// symlink nor a path alias inside root can smuggle an operation outside it.
+// It works on any filesystem built by NewFs, including a bare *BasePathFs that
+// otherwise follows external symlinks, and refuses to answer (returns false)
+// for filesystems it cannot map to on-disk paths.
+func ResolveWithin(fs afero.Fs, root, name string) (bool, error) {
+	base := BasePath(fs)
+	if base == nil {
+		return false, nil
+	}
+
+	rootResolved, err := resolveOnDisk(afero.FullBaseFsPath(base, root))
+	if err != nil {
+		return false, err
+	}
+
+	resolved, err := resolveOnDisk(afero.FullBaseFsPath(base, name))
+	if err != nil {
+		return false, err
+	}
+
+	return pathWithin(rootResolved, resolved), nil
+}
+
+// resolveOnDisk works out where an operation on target would actually land.
+// A fully existing path is simply resolved through symlinks. A non-existent
+// regular path resolves to the file that would be created inside its
+// containing directory, so the walk climbs to the nearest existing ancestor
+// and validates that. But when target itself is a dangling symlink, it is
+// followed one level instead: validating its lexical parent would wrongly
+// accept a link pointing outside, letting a write follow the link and create
+// the file out of bounds.
+func resolveOnDisk(target string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(target)
-	// When target does not resolve, work out where the operation would actually
-	// land. A non-existent regular path resolves to the file that would be
-	// created inside its containing directory, so walk up to the nearest
-	// existing ancestor and validate that. But when target itself is a dangling
-	// symlink, follow it one level instead: validating its lexical parent would
-	// wrongly accept a link pointing outside the scope, letting a write follow
-	// the link and create the file out of bounds.
 	for hops := 0; errors.Is(err, fs.ErrNotExist); {
 		if fi, lerr := os.Lstat(target); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
 			hops++
 			if hops > maxSymlinkHops {
-				return false, os.ErrPermission
+				return "", os.ErrPermission
 			}
 			dest, rerr := os.Readlink(target)
 			if rerr != nil {
-				return false, rerr
+				return "", rerr
 			}
 			if !filepath.IsAbs(dest) {
 				// Resolve the link relative to the directory that really contains
@@ -126,7 +154,7 @@ func (s *ScopedFs) within(p string) (bool, error) {
 				// because os.Lstat above already traversed it.
 				base, berr := filepath.EvalSymlinks(filepath.Dir(target))
 				if berr != nil {
-					return false, berr
+					return "", berr
 				}
 				dest = filepath.Join(base, dest)
 			}
@@ -141,19 +169,24 @@ func (s *ScopedFs) within(p string) (bool, error) {
 		resolved, err = filepath.EvalSymlinks(target)
 	}
 	if err != nil {
-		return false, err
+		return "", err
 	}
 
-	// Compare against root with a trailing separator so a sibling like
-	// "/srvother" is not treated as being inside "/srv". When root is itself the
-	// filesystem boundary (e.g. "/"), it already ends in a separator, so avoid
-	// producing "//" — which no path would match — and accept any path under it.
+	return resolved, nil
+}
+
+// pathWithin reports whether resolved equals root or lies underneath it.
+// The comparison uses a trailing separator so a sibling like "/srvother" is
+// not treated as being inside "/srv". When root is itself the filesystem
+// boundary (e.g. "/"), it already ends in a separator, so avoid producing "//"
+// — which no path would match — and accept any path under it.
+func pathWithin(root, resolved string) bool {
 	prefix := root
 	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
 		prefix += string(filepath.Separator)
 	}
 
-	return resolved == root || strings.HasPrefix(resolved, prefix), nil
+	return resolved == root || strings.HasPrefix(resolved, prefix)
 }
 
 func (s *ScopedFs) Create(name string) (afero.File, error) {

@@ -128,7 +128,7 @@ func resourceDeleteHandler(fileCache FileCache) handleFunc {
 
 func resourcePostHandler(fileCache FileCache) handleFunc {
 	return withUser(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
-		if !d.user.Perm.Create || !d.Check(r.URL.Path) {
+		if !d.Check(r.URL.Path) || !d.canCreate(r.URL.Path) {
 			return http.StatusForbidden, nil
 		}
 
@@ -154,7 +154,7 @@ func resourcePostHandler(fileCache FileCache) handleFunc {
 			}
 
 			// Permission for overwriting the file
-			if !d.user.Perm.Modify {
+			if !d.canModify(r.URL.Path) {
 				return http.StatusForbidden, nil
 			}
 
@@ -184,7 +184,7 @@ func resourcePostHandler(fileCache FileCache) handleFunc {
 }
 
 var resourcePutHandler = withUser(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
-	if !d.user.Perm.Modify || !d.Check(r.URL.Path) {
+	if !d.Check(r.URL.Path) || !d.canModify(r.URL.Path) {
 		return http.StatusForbidden, nil
 	}
 
@@ -254,7 +254,7 @@ func resourcePatchHandler(fileCache FileCache) handleFunc {
 				dst = addVersionSuffix(dst, d.user.Fs)
 			}
 
-			if override && !d.user.Perm.Modify {
+			if override && !d.canModify(dst) {
 				return http.StatusForbidden, nil
 			}
 		}
@@ -346,13 +346,13 @@ func delThumbs(ctx context.Context, fileCache FileCache, file *files.FileInfo) e
 func patchAction(ctx context.Context, action, src, dst string, d *data, fileCache FileCache) error {
 	switch action {
 	case "copy":
-		if !d.user.Perm.Create {
+		if !d.canCreate(dst) {
 			return fberrors.ErrPermissionDenied
 		}
 
 		return fileutils.Copy(d.user.Fs, src, dst, d.settings.FileMode, d.settings.DirMode)
 	case "rename":
-		if !d.user.Perm.Rename {
+		if !d.canRename(src, dst) {
 			return fberrors.ErrPermissionDenied
 		}
 		src = path.Clean("/" + src)

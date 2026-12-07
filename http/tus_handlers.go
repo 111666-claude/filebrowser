@@ -40,7 +40,7 @@ func keepUploadActive(cache UploadCache, filePath string) func() {
 
 func tusPostHandler(cache UploadCache) handleFunc {
 	return withUser(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
-		if !d.user.Perm.Create || !d.Check(r.URL.Path) {
+		if !d.Check(r.URL.Path) || !d.canCreate(r.URL.Path) {
 			return http.StatusForbidden, nil
 		}
 
@@ -78,7 +78,7 @@ func tusPostHandler(cache UploadCache) handleFunc {
 			}
 
 			// Permission for overwriting the file
-			if !d.user.Perm.Modify {
+			if !d.canModify(r.URL.Path) {
 				return http.StatusForbidden, nil
 			}
 
@@ -130,7 +130,7 @@ func tusPostHandler(cache UploadCache) handleFunc {
 func tusHeadHandler(cache UploadCache) handleFunc {
 	return withUser(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 		w.Header().Set("Cache-Control", "no-store")
-		if !d.user.Perm.Create || !d.Check(r.URL.Path) {
+		if !d.Check(r.URL.Path) || !d.canCreate(r.URL.Path) {
 			return http.StatusForbidden, nil
 		}
 
@@ -160,7 +160,7 @@ func tusHeadHandler(cache UploadCache) handleFunc {
 
 func tusPatchHandler(cache UploadCache) handleFunc {
 	return withUser(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
-		if !d.user.Perm.Create || !d.Check(r.URL.Path) {
+		if !d.Check(r.URL.Path) || !d.canCreate(r.URL.Path) {
 			return http.StatusForbidden, nil
 		}
 		if r.Header.Get("Content-Type") != "application/offset+octet-stream" {

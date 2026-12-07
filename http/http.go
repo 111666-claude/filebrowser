@@ -76,6 +76,10 @@ func NewHandler(
 	api.PathPrefix("/share").Handler(monkey(sharePostHandler, "/api/share")).Methods("POST")
 	api.PathPrefix("/share").Handler(monkey(shareDeleteHandler, "/api/share")).Methods("DELETE")
 
+	api.Handle("/delegations", monkey(delegationListHandler, "")).Methods("GET")
+	api.Handle("/delegations", monkey(delegationPostHandler, "")).Methods("POST")
+	api.Handle("/delegations/{id:[0-9]+}", monkey(delegationDeleteHandler, "")).Methods("DELETE")
+
 	api.Handle("/settings", monkey(settingsGetHandler, "")).Methods("GET")
 	api.Handle("/settings", monkey(settingsPutHandler, "")).Methods("PUT")
 
