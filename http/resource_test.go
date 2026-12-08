@@ -257,3 +257,89 @@ func TestResourcePostRunsUploadHooksForDirectories(t *testing.T) {
 		t.Fatalf("expected directory to be created before its after hook, got %v", err)
 	}
 }
+
+// Directory copies over the API are previewable and atomic: the preview
+// reports the plan without creating anything, the commit materializes the
+// whole tree at once, and an existing destination is never overwritten.
+func TestResourceCopyDirPreviewAndAtomicCommit(t *testing.T) {
+	userScope := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(userScope, "srcdir", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"a.txt":        "alpha",
+		"sub/b.txt":    "beta",
+		"sub/deep.txt": "gamma",
+	} {
+		if err := os.WriteFile(filepath.Join(userScope, "srcdir", name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	key := []byte("test-signing-key")
+	perm := users.Permissions{Create: true, Modify: true}
+	st := scopedUserStorage(t, userScope, perm, key)
+	signed := signToken(t, perm, key)
+
+	patch := func(query map[string]string) *httptest.ResponseRecorder {
+		req, _ := http.NewRequest(http.MethodPatch, "/srcdir/", http.NoBody)
+		q := req.URL.Query()
+		for k, v := range query {
+			q.Set(k, v)
+		}
+		req.URL.RawQuery = q.Encode()
+		req.Header.Set("X-Auth", signed)
+		rec := httptest.NewRecorder()
+		handle(resourcePatchHandler(diskcache.NewNoOp()), "", st, &settings.Server{}).ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Preview: reports the plan, creates nothing.
+	rec := patch(map[string]string{"action": "copy", "destination": "/dstdir", "preview": "true"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preview status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"source":"/srcdir"`, `"destination":"/dstdir"`, `"totalBytes":14`, "a.txt", "sub/deep.txt"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("preview body missing %q: %s", want, body)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(userScope, "dstdir")); !os.IsNotExist(err) {
+		t.Fatal("preview created the destination")
+	}
+
+	// Commit: the whole tree appears at the destination.
+	rec = patch(map[string]string{"action": "copy", "destination": "/dstdir"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("commit status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	for name, content := range map[string]string{
+		"a.txt":        "alpha",
+		"sub/b.txt":    "beta",
+		"sub/deep.txt": "gamma",
+	} {
+		data, err := os.ReadFile(filepath.Join(userScope, "dstdir", name))
+		if err != nil || string(data) != content {
+			t.Fatalf("copied %s: data=%q err=%v", name, data, err)
+		}
+	}
+	// No staging directories left behind.
+	entries, err := os.ReadDir(userScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".fb-copy-") {
+			t.Fatalf("staging directory left behind: %s", e.Name())
+		}
+	}
+
+	// Copying onto the now-existing destination conflicts instead of
+	// overwriting it.
+	rec = patch(map[string]string{"action": "copy", "destination": "/dstdir"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 copying onto an existing destination, got %d body=%q", rec.Code, rec.Body.String())
+	}
+}
+

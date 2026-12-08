@@ -216,7 +216,7 @@ var resourcePutHandler = withUser(func(w http.ResponseWriter, r *http.Request, d
 })
 
 func resourcePatchHandler(fileCache FileCache) handleFunc {
-	return withUser(func(_ http.ResponseWriter, r *http.Request, d *data) (int, error) {
+	return withUser(func(w http.ResponseWriter, r *http.Request, d *data) (int, error) {
 		src := r.URL.Path
 		dst := r.URL.Query().Get("destination")
 		action := r.URL.Query().Get("action")
@@ -236,6 +236,27 @@ func resourcePatchHandler(fileCache FileCache) handleFunc {
 		err = checkParent(src, dst)
 		if err != nil {
 			return http.StatusBadRequest, err
+		}
+
+		// Preview a directory copy without committing it: the plan lists the
+		// source manifest, conflicting destination names, unreadable sources
+		// and the space the copy needs.
+		if action == "copy" && r.URL.Query().Get("preview") == "true" {
+			if !d.user.Perm.Create {
+				return http.StatusForbidden, nil
+			}
+			srcInfo, statErr := d.user.Fs.Stat(src)
+			if statErr != nil {
+				return errToStatus(statErr), statErr
+			}
+			if !srcInfo.IsDir() {
+				return http.StatusBadRequest, fberrors.ErrInvalidRequestParams
+			}
+			plan, planErr := fileutils.PreviewDirCopy(d.user.Fs, src, dst, freeSpaceFunc(r.Context(), d.user.Fs))
+			if planErr != nil {
+				return errToStatus(planErr), planErr
+			}
+			return renderJSON(w, r, plan)
 		}
 
 		srcInfo, _ := d.user.Fs.Stat(src)
@@ -343,14 +364,51 @@ func delThumbs(ctx context.Context, fileCache FileCache, file *files.FileInfo) e
 	return nil
 }
 
-func patchAction(ctx context.Context, action, src, dst string, d *data, fileCache FileCache) error {
-	switch action {
+// freeSpaceFunc reports the free bytes of the filesystem hosting dir, for
+// directory-copy previews. It only works for user filesystems backed by a
+// real on-disk path; other filesystems simply skip the space check.
+func freeSpaceFunc(ctx context.Context, afs afero.Fs) func(dir string) (uint64, error) {
+	return func(dir string) (uint64, error) {
+		base := files.BasePath(afs)
+		if base == nil {
+			return 0, errors.New("filesystem has no on-disk path")
+		}
+		realPath, err := base.RealPath(dir)
+		if err != nil {
+			return 0, err
+		}
+		usage, err := disk.UsageWithContext(ctx, realPath)
+		if err != nil {
+			return 0, err
+		}
+		return usage.Free, nil
+	}
+}
+
+func patchAction(ctx context.Context, action, src, dst string, d *data, fileCache FileCache) error {	switch action {
 	case "copy":
 		if !d.user.Perm.Create {
 			return fberrors.ErrPermissionDenied
 		}
 
-		return fileutils.Copy(d.user.Fs, src, dst, d.settings.FileMode, d.settings.DirMode)
+		srcInfo, err := d.user.Fs.Stat(src)
+		if err != nil {
+			return err
+		}
+		if !srcInfo.IsDir() {
+			// Single-file copies keep the legacy code path.
+			return fileutils.Copy(d.user.Fs, src, dst, d.settings.FileMode, d.settings.DirMode)
+		}
+
+		// Directory copies are previewed and committed atomically: the tree
+		// is staged next to the destination and renamed into place, so a
+		// failure never leaves a half-copied directory behind and existing
+		// files are never overwritten.
+		plan, err := fileutils.PreviewDirCopy(d.user.Fs, src, dst, freeSpaceFunc(ctx, d.user.Fs))
+		if err != nil {
+			return err
+		}
+		return fileutils.CommitDirCopy(d.user.Fs, plan, d.settings.FileMode, d.settings.DirMode)
 	case "rename":
 		if !d.user.Perm.Rename {
 			return fberrors.ErrPermissionDenied
